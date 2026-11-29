@@ -913,6 +913,8 @@ function showView(name) {
 const STANDINGS_LABELS = { '2010/11': '10/11', '2012/13': '12/13', '2014/15': '14/15', 'Mini Rukomet': 'Mini rukomet' };
 let standingsGen = '2010/11';
 let standingsData = [];
+let standingsMatches = [];
+let standingsMeta = {};
 
 // Dugme u meniju i prikaz se prave ovdje, pa index.html ne treba mijenjati.
 function initStandingsUI() {
@@ -943,6 +945,13 @@ async function renderStandings() {
     root.appendChild(wrap);
     return;
   }
+  // Utakmice i profili igrača služe za izračun procenta golova; ako ne uspiju, tabela se i dalje prikazuje.
+  try {
+    [standingsMatches, standingsMeta] = await Promise.all([loadMatches(), loadPlayersMeta()]);
+  } catch (e) {
+    standingsMatches = [];
+    standingsMeta = {};
+  }
   paintStandings();
 }
 
@@ -966,6 +975,10 @@ function paintStandings() {
     || { generation: standingsGen, title: '', updated: 0, hasImage: false };
 
   if (isAdmin()) wrap.appendChild(buildStandingsAdmin(entry));
+  if (isAdmin()) wrap.appendChild(buildGoalsAdmin(entry));
+
+  const goalsCard = buildGoalsCard(entry);
+  if (goalsCard) wrap.appendChild(goalsCard);
 
   if (entry.hasImage) {
     const title = entry.title || ('Tabela – ' + standingsGen);
@@ -1042,6 +1055,140 @@ function buildStandingsAdmin(entry) {
       const payload = { generation: gen, title: title.value.trim() };
       if (f) payload.image = await fileToResizedDataUrl(f, 1800, 'image/jpeg', 0.85);
       await withLoader(() => fetchJson(API_BASE + '/standings', { method: 'POST', body: JSON.stringify(payload) }), 'Spremam tabelu...');
+      await renderStandings();
+    } catch (err) {
+      status.textContent = err.message || 'Spremanje nije uspjelo.';
+      save.disabled = false;
+    }
+  });
+
+  box.appendChild(form);
+  return box;
+}
+
+// Golovi generacije: admin upisuje ukupno zabijene i primljene golove; sajt računa udio svakog igrača.
+// Golovi igrača se uzimaju iz strijelaca utakmica te generacije (prijateljske se ne računaju, kao i na stranici Igrači).
+function computeGenerationShares(gen) {
+  const stats = computePlayerStats((standingsMatches || []).filter(m => m.generation === gen));
+  const byKey = new Map(stats.map(p => [p.key, p]));
+  const rows = [];
+  // igrači kojima je u profilu upisana ova generacija (i oni bez golova)
+  Object.keys(standingsMeta || {}).forEach(key => {
+    const info = standingsMeta[key] || {};
+    if (Array.isArray(info.generations) && info.generations.includes(gen)) {
+      const st = byKey.get(key);
+      rows.push({ key, name: (st && st.name) || info.name || key, goals: st ? st.goals : 0 });
+      byKey.delete(key);
+    }
+  });
+  // igrači koji su zabili u utakmicama ove generacije, a nemaju je u profilu
+  byKey.forEach(st => { if (st.goals > 0) rows.push({ key: st.key, name: st.name, goals: st.goals }); });
+  rows.sort((a, b) => b.goals - a.goals || a.name.localeCompare(b.name, 'bs'));
+  return rows;
+}
+
+function formatPercent(n) {
+  return (Math.round(n * 10) / 10).toFixed(1).replace('.', ',') + '%';
+}
+
+function buildGoalsCard(entry) {
+  const hasFor = entry.goalsFor != null;
+  const hasAgainst = entry.goalsAgainst != null;
+  if (!hasFor && !hasAgainst) return null;
+
+  const card = h('div', 'st-card st-goals');
+  card.appendChild(h('h3', null, 'Golovi – ' + (STANDINGS_LABELS[standingsGen] || standingsGen)));
+
+  const totals = h('div', 'st-goal-totals');
+  const box = (label, value) => {
+    const b = h('div', 'st-goal-box');
+    b.appendChild(h('div', 'st-goal-num', value == null ? '–' : String(value)));
+    b.appendChild(h('div', 'st-goal-label', label));
+    return b;
+  };
+  totals.appendChild(box('Zabijeno', entry.goalsFor));
+  totals.appendChild(box('Primljeno', entry.goalsAgainst));
+  if (hasFor && hasAgainst) {
+    const diff = entry.goalsFor - entry.goalsAgainst;
+    totals.appendChild(box('Razlika', (diff > 0 ? '+' : '') + diff));
+  }
+  card.appendChild(totals);
+
+  if (!hasFor) return card;
+  const total = entry.goalsFor;
+  const rows = computeGenerationShares(standingsGen);
+  if (!rows.length) {
+    card.appendChild(h('div', 'st-meta', 'Još nema igrača za ovu generaciju.'));
+    return card;
+  }
+
+  card.appendChild(h('h4', 'st-sub', 'Udio igrača u zabijenim golovima'));
+  const list = h('div', 'st-share-list');
+  rows.forEach(r => {
+    const pct = total > 0 ? (r.goals / total) * 100 : 0;
+    const row = h('div', 'st-share-row');
+    const top = h('div', 'st-share-top');
+    top.appendChild(h('span', 'st-share-name', r.name));
+    top.appendChild(h('span', 'st-share-val', r.goals + (total > 0 ? ' · ' + formatPercent(pct) : '')));
+    row.appendChild(top);
+    const bar = h('div', 'st-share-bar');
+    const fill = h('div', 'st-share-fill');
+    fill.style.width = Math.min(100, pct) + '%';
+    bar.appendChild(fill);
+    row.appendChild(bar);
+    list.appendChild(row);
+  });
+  card.appendChild(list);
+
+  const sum = rows.reduce((n, r) => n + r.goals, 0);
+  if (total > 0 && sum !== total) {
+    const note = sum < total
+      ? `Upisano igračima: ${sum} od ${total} golova (${total - sum} nije dodijeljeno igraču).`
+      : `Upisano igračima: ${sum}, a ukupno zabijenih je ${total}. Provjerite unos.`;
+    card.appendChild(h('div', 'st-meta st-share-note', note));
+  }
+  return card;
+}
+
+function buildGoalsAdmin(entry) {
+  const gen = standingsGen;
+  const box = h('div', 'gallery-admin-panel st-admin');
+  box.appendChild(h('h2', null, 'Golovi generacije – ' + gen));
+  const form = h('form', 'gallery-form');
+
+  const mk = (label, value) => {
+    const wrap = h('label', 'st-goal-input');
+    wrap.appendChild(h('span', null, label));
+    const input = document.createElement('input');
+    input.type = 'number';
+    input.min = '0';
+    input.max = '9999';
+    input.inputMode = 'numeric';
+    input.value = value == null ? '' : String(value);
+    wrap.appendChild(input);
+    form.appendChild(wrap);
+    return input;
+  };
+  const forInput = mk('Zabijeno golova', entry.goalsFor);
+  const againstInput = mk('Primljeno golova', entry.goalsAgainst);
+
+  form.appendChild(h('div', 'gallery-hint', 'Procenat igrača se računa iz golova upisanih kod strijelaca utakmica ove generacije, u odnosu na ukupno zabijene golove.'));
+  const status = h('div', 'muted');
+  form.appendChild(status);
+  const save = h('button', 'btn', 'Sačuvaj golove');
+  save.type = 'submit';
+  form.appendChild(save);
+
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const num = (el) => el.value.trim() === '' ? null : Math.max(0, parseInt(el.value, 10) || 0);
+    save.disabled = true;
+    status.textContent = '';
+    try {
+      await withLoader(() => fetchJson(API_BASE + '/standings/goals', {
+        method: 'POST',
+        body: JSON.stringify({ generation: gen, goalsFor: num(forInput), goalsAgainst: num(againstInput) })
+      }), 'Spremam golove...');
       await renderStandings();
     } catch (err) {
       status.textContent = err.message || 'Spremanje nije uspjelo.';
