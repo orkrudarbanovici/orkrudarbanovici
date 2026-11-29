@@ -406,6 +406,9 @@ def init_db():
                 updated BIGINT NOT NULL DEFAULT 0
             )
         """)
+        # Golovi generacije (zabijeni / primljeni) - unosi admin ručno
+        db_execute(conn, "ALTER TABLE club_standings ADD COLUMN IF NOT EXISTS goals_for INTEGER")
+        db_execute(conn, "ALTER TABLE club_standings ADD COLUMN IF NOT EXISTS goals_against INTEGER")
         conn.commit()
     finally:
         conn.close()
@@ -1646,7 +1649,7 @@ def list_standings():
     try:
         rows = db_fetchall(
             conn,
-            "SELECT generation, title, updated, (image IS NOT NULL AND image <> '') AS has_image FROM club_standings"
+            "SELECT generation, title, updated, goals_for, goals_against, (image IS NOT NULL AND image <> '') AS has_image FROM club_standings"
         )
     finally:
         conn.close()
@@ -1659,6 +1662,8 @@ def list_standings():
             "title": (r["title"] or "") if r else "",
             "updated": int(r["updated"]) if r and r["updated"] else 0,
             "hasImage": bool(r and r["has_image"]),
+            "goalsFor": r["goals_for"] if r and r["goals_for"] is not None else None,
+            "goalsAgainst": r["goals_against"] if r and r["goals_against"] is not None else None,
         })
     return jsonify(result)
 
@@ -1723,6 +1728,38 @@ def set_standings():
         conn.close()
 
 
+@app.route('/api/standings/goals', methods=['POST'])
+def set_standings_goals():
+    """Admin: ukupno zabijenih i primljenih golova generacije (ne dira sliku tabele)."""
+    denied = admin_required()
+    if denied:
+        return denied
+    data = request.get_json(silent=True) or {}
+    gen = str(data.get("generation") or "").strip()
+    if gen not in STANDINGS_GENERATIONS:
+        return jsonify({"ok": False, "error": "Unknown generation."}), 400
+    goals_for = clean_int(data.get("goalsFor"), 0, 9999)
+    goals_against = clean_int(data.get("goalsAgainst"), 0, 9999)
+
+    conn = get_db_connection()
+    try:
+        db_execute(
+            conn,
+            """
+            INSERT INTO club_standings (generation, title, image, updated, goals_for, goals_against)
+            VALUES (%s, '', NULL, 0, %s, %s)
+            ON CONFLICT (generation) DO UPDATE SET
+                goals_for = EXCLUDED.goals_for,
+                goals_against = EXCLUDED.goals_against
+            """,
+            (gen, goals_for, goals_against)
+        )
+        conn.commit()
+        return jsonify({"ok": True})
+    finally:
+        conn.close()
+
+
 @app.route('/api/standings', methods=['DELETE'])
 def delete_standings():
     denied = admin_required()
@@ -1731,7 +1768,16 @@ def delete_standings():
     gen = str(request.args.get("generation") or "").strip()
     conn = get_db_connection()
     try:
-        db_execute(conn, "DELETE FROM club_standings WHERE generation = %s", (gen,))
+        db_execute(
+            conn,
+            "UPDATE club_standings SET image = NULL, title = '', updated = 0 WHERE generation = %s",
+            (gen,)
+        )
+        db_execute(
+            conn,
+            "DELETE FROM club_standings WHERE generation = %s AND goals_for IS NULL AND goals_against IS NULL",
+            (gen,)
+        )
         conn.commit()
         return jsonify({"ok": True})
     finally:
