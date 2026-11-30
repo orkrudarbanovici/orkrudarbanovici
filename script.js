@@ -3473,23 +3473,31 @@ function halfLength(m) {
   return HALF_LENGTH_BY_YEAR[year] || DEFAULT_HALF_LENGTH;
 }
 
-function sortedEvents(d) {
+// Poluvrijeme događaja: novi zapisi imaju "half"; stari se određuju po minuti
+function evHalf(ev, m) {
+  if (ev.type === 'half2') return 2;
+  if (ev.half === 1 || ev.half === 2) return ev.half;
+  return ev.minute <= halfLength(m) ? 1 : 2;
+}
+
+function sortedEvents(d, m) {
   return (Array.isArray(d.events) ? d.events : [])
-    .map((e, i) => ({ e, i }))
-    .sort((a, b) => (a.e.minute - b.e.minute) || (a.i - b.i))
+    .map((e, i) => ({ e, i, h: evHalf(e, m) }))
+    .sort((a, b) => (a.h - b.h)
+      || ((a.e.type === 'half2' ? -1 : a.e.minute) - (b.e.type === 'half2' ? -1 : b.e.minute))
+      || (a.i - b.i))
     .map(x => x.e);
 }
 
 function buildTimelineCard(m, d, info, sides) {
   const card = mdCard('TOK UTAKMICE');
   const body = card.querySelector('.md-card-body');
-  const events = sortedEvents(d);
+  const events = sortedEvents(d, m);
   if (!events.length) {
     body.appendChild(h('div', 'md-empty', 'Tok utakmice još nije unesen.'));
     return card;
   }
 
-  const halfLen = halfLength(m);
   const score = { club: 0, opp: 0 };
   const suspCount = new Map();
   const timeoutCount = { club: 0, opp: 0 };
@@ -3497,9 +3505,15 @@ function buildTimelineCard(m, d, info, sides) {
   let lastHalf = 0;
 
   events.forEach(ev => {
+    if (ev.type === 'half2') {
+      if (lastHalf === 0) list.appendChild(h('div', 'tl-half', '1. POLUVRIJEME'));
+      lastHalf = 2;
+      list.appendChild(h('div', 'tl-half', '2. POLUVRIJEME'));
+      return;
+    }
     const type = EVENT_TYPES[ev.type];
     if (!type) return;
-    const half = ev.minute <= halfLen ? 1 : 2;
+    const half = evHalf(ev, m);
     if (half !== lastHalf) {
       lastHalf = half;
       list.appendChild(h('div', 'tl-half', half === 1 ? '1. POLUVRIJEME' : '2. POLUVRIJEME'));
@@ -3557,7 +3571,7 @@ function buildEventsEditor(m, teams, d, onSaved) {
   const getRoster = () => roster;
 
   body.appendChild(h('div', 'md-hint', roster.length
-    ? `Dodaj događaje po minutama. Poluvrijeme traje ${halfLength(m)} min (do ${halfLength(m)}' je 1. poluvrijeme). Igrača biraš sa spiska igrača ove utakmice.`
+    ? `Dodaj događaje po minutama. Kad počne 2. poluvrijeme klikni "Početak 2. poluvremena" i minute upisuješ ponovo od 0. Igrača biraš sa spiska igrača ove utakmice.`
     : 'Prvo upiši spisak igrača u tabu DETALJI (Uredi detalje), pa onda biraj igrače ovdje. Time-out ne traži igrača.'));
 
   const box = document.createElement('div');
@@ -3568,7 +3582,7 @@ function buildEventsEditor(m, teams, d, onSaved) {
     row.querySelector('.sel-player').style.display = type && type.hasPlayer ? '' : 'none';
   };
 
-  const addRow = (data = {}) => {
+  const addRow = (data = {}, before = null) => {
     const row = h('div', 'md-row tl-edit-row');
     row.dataset.id = data.id || ('e' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5));
 
@@ -3589,22 +3603,65 @@ function buildEventsEditor(m, teams, d, onSaved) {
     remove.addEventListener('click', () => row.remove());
 
     row.append(minute, side, type, player, remove);
-    box.appendChild(row);
+    if (before) box.insertBefore(row, before); else box.appendChild(row);
     fillPlayerSelect(player, side.value, getRoster, data.name || data.number ? data : null);
     syncRow(row);
   };
-  sortedEvents(d).forEach(addRow);
 
+  // Razdjelnik "2. POLUVRIJEME": svi događaji ispod njega su u 2. poluvremenu
+  let marker = null;
+  const syncMarkerUi = () => {
+    startHalf2.style.display = marker ? 'none' : '';
+    addFirst.style.display = marker ? '' : 'none';
+    add.textContent = marker ? '+ Dodaj događaj (2. poluvrijeme)' : '+ Dodaj događaj';
+  };
+  const addMarker = (data = {}) => {
+    if (marker) return;
+    const row = h('div', 'md-row tl-half-row');
+    row.dataset.id = data.id || ('e' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5));
+    const label = h('span', 'tl-half-label', '2. POLUVRIJEME počinje ovdje (minute opet od 0)');
+    const remove = h('button', 'btn secondary small', '×');
+    remove.type = 'button';
+    remove.addEventListener('click', () => { row.remove(); marker = null; syncMarkerUi(); });
+    row.append(label, remove);
+    box.appendChild(row);
+    marker = row;
+    syncMarkerUi();
+  };
+
+
+  const lastMinuteIn = (rows) => {
+    const last = rows.length ? parseInt(rows[rows.length - 1].querySelector('.in-minute').value, 10) : NaN;
+    return Number.isNaN(last) ? '' : last;
+  };
   const btns = h('div', 'md-btns');
+  const addFirst = h('button', 'btn secondary small', '+ Dodaj događaj (1. poluvrijeme)');
+  addFirst.type = 'button';
+  addFirst.addEventListener('click', () => {
+    const rows = [...box.querySelectorAll('.tl-edit-row')];
+    const firstHalf = marker ? rows.filter(r => r.compareDocumentPosition(marker) & Node.DOCUMENT_POSITION_FOLLOWING) : rows;
+    addRow({ minute: lastMinuteIn(firstHalf) }, marker);
+  });
   const add = h('button', 'btn secondary small', '+ Dodaj događaj');
   add.type = 'button';
   add.addEventListener('click', () => {
     const rows = [...box.querySelectorAll('.tl-edit-row')];
-    const last = rows.length ? parseInt(rows[rows.length - 1].querySelector('.in-minute').value, 10) : NaN;
-    addRow({ minute: Number.isNaN(last) ? '' : last });
+    const current = marker ? rows.filter(r => marker.compareDocumentPosition(r) & Node.DOCUMENT_POSITION_FOLLOWING) : rows;
+    addRow({ minute: current.length ? lastMinuteIn(current) : (marker ? 0 : '') });
   });
-  btns.appendChild(add);
+  const startHalf2 = h('button', 'btn small', 'Početak 2. poluvremena');
+  startHalf2.type = 'button';
+  startHalf2.addEventListener('click', () => addMarker());
+  btns.append(addFirst, add, startHalf2);
   body.appendChild(btns);
+
+  let loadedHalf2 = false;
+  sortedEvents(d, m).forEach(ev => {
+    if (ev.type === 'half2') { addMarker(ev); loadedHalf2 = true; return; }
+    if (!loadedHalf2 && evHalf(ev, m) === 2) { addMarker(); loadedHalf2 = true; }
+    addRow(ev);
+  });
+  syncMarkerUi();
 
   const actions = h('div', 'md-actions');
   const save = h('button', 'btn', 'Spremi tok utakmice');
@@ -3614,7 +3671,13 @@ function buildEventsEditor(m, teams, d, onSaved) {
 
   save.addEventListener('click', async () => {
     const events = [];
-    for (const row of box.querySelectorAll('.tl-edit-row')) {
+    let curHalf = 1;
+    for (const row of box.querySelectorAll('.tl-edit-row, .tl-half-row')) {
+      if (row.classList.contains('tl-half-row')) {
+        curHalf = 2;
+        events.push({ id: row.dataset.id, minute: 0, half: 2, side: 'club', type: 'half2', number: '', name: '' });
+        continue;
+      }
       const minute = parseInt(row.querySelector('.in-minute').value, 10);
       const typeKey = row.querySelector('.sel-type').value;
       const type = EVENT_TYPES[typeKey];
@@ -3625,6 +3688,7 @@ function buildEventsEditor(m, teams, d, onSaved) {
       events.push({
         id: row.dataset.id,
         minute,
+        half: curHalf,
         side: row.querySelector('.sel-side').value,
         type: typeKey,
         number: type.hasPlayer ? (opt.dataset.number || '') : '',
@@ -3696,8 +3760,7 @@ function matchPlayerStats(m, d) {
 function buildTimeoutsCard(m, d, info, sides) {
   const card = mdCard('TIME-OUTI PO EKIPAMA');
   const body = card.querySelector('.md-card-body');
-  const halfLen = halfLength(m);
-  const events = sortedEvents(d).filter(e => e.type === 'timeout');
+  const events = sortedEvents(d, m).filter(e => e.type === 'timeout');
   const wrap = h('div', 'st-to-wrap');
 
   [sides.home, sides.away].forEach(key => {
@@ -3712,7 +3775,7 @@ function buildTimeoutsCard(m, d, info, sides) {
     list.forEach((e, i) => {
       const row = h('div', 'st-to-row');
       row.appendChild(h('strong', '', 'TO' + (i + 1)));
-      if (e) row.appendChild(h('span', '', `${e.minute <= halfLen ? '1' : '2'}. P · ${e.minute}'`));
+      if (e) row.appendChild(h('span', '', `${evHalf(e, m)}. P · ${e.minute}'`));
       col.appendChild(row);
     });
     wrap.appendChild(col);
