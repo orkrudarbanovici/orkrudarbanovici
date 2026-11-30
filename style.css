@@ -822,3 +822,30 @@ button.att-chip{cursor:pointer}
 .tl-half-label{font-size:11px;font-weight:800;letter-spacing:.08em;color:var(--muted)}
 .tl-edit-row select{min-width:0;max-width:100%}
 @media (max-width:520px){.tl-row{font-size:12px;gap:7px}.tl-badge{font-size:9px;padding:3px 6px}.md-tab{padding:9px 8px;font-size:11px}}
+
+/* ---- Tab STATISTIKA: time-outi + tabele igrača po ekipama ---- */
+.st-to-wrap{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+.st-to-team{font-size:12px;font-weight:800;letter-spacing:.06em;text-transform:uppercase;margin-bottom:4px}
+.st-to-team.club{color:var(--accent)}
+.st-to-team.opp{color:#60a5fa}
+.st-to-row{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:9px 0;border-bottom:1px solid var(--line);font-size:13px}
+.st-to-row:last-child{border-bottom:none}
+.st-to-row span{color:var(--muted);font-size:12px}
+.st-grid{display:grid;grid-template-columns:1fr 1fr;gap:14px;align-items:start}
+.st-grid .md-card{margin-bottom:0}
+.st-grid .md-card-body{padding:0}
+.st-grid .md-card-title.opp{color:#60a5fa;background:linear-gradient(90deg,rgba(96,165,250,0.18),transparent)}
+.st-scroll{overflow-x:auto}
+.st-table{width:100%;border-collapse:collapse;font-size:13px}
+.st-table th{padding:10px 8px;font-size:10px;font-weight:800;letter-spacing:.08em;color:var(--muted);text-align:center;border-bottom:1px solid var(--line);white-space:nowrap}
+.st-table td{padding:8px;text-align:center;border-bottom:1px solid var(--line)}
+.st-table tbody tr:last-child td{border-bottom:none}
+.st-table th:first-child,.st-table td.num{text-align:left;padding-left:14px;width:34px;color:var(--muted)}
+.st-table th.left,.st-table td.left{text-align:left}
+.st-table td.pname{font-weight:700;color:var(--text)}
+.st-table td.val{font-weight:800;color:var(--text)}
+.st-table td.val.zero{color:var(--muted);opacity:.45;font-weight:400}
+.st-table td.yellow{color:#facc15}
+.st-table td.susp{color:#fdba74}
+.st-table td.red{color:#fca5a5}
+@media (max-width:760px){.st-grid{grid-template-columns:1fr}.st-to-wrap{gap:10px}}
