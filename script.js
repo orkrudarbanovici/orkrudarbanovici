@@ -975,10 +975,6 @@ function paintStandings() {
     || { generation: standingsGen, title: '', updated: 0, hasImage: false };
 
   if (isAdmin()) wrap.appendChild(buildStandingsAdmin(entry));
-  if (isAdmin()) wrap.appendChild(buildGoalsAdmin(entry));
-
-  const goalsCard = buildGoalsCard(entry);
-  if (goalsCard) wrap.appendChild(goalsCard);
 
   if (entry.hasImage) {
     const title = entry.title || ('Tabela – ' + standingsGen);
@@ -997,6 +993,10 @@ function paintStandings() {
   } else {
     wrap.appendChild(h('div', 'md-note', 'Tabela za ovu generaciju još nije objavljena.'));
   }
+
+  if (isAdmin()) wrap.appendChild(buildGoalsAdmin(entry));
+  const goalsCard = buildGoalsCard(entry);
+  if (goalsCard) wrap.appendChild(goalsCard);
   root.appendChild(wrap);
 }
 
