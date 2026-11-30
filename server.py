@@ -506,7 +506,7 @@ def clean_int(value, low=0, high=999):
     return max(low, min(high, number))
 
 
-MATCH_EVENT_TYPES = ("goal", "goal7", "miss7", "yellow", "susp", "red", "timeout")
+MATCH_EVENT_TYPES = ("goal", "goal7", "miss7", "yellow", "susp", "red", "timeout", "half2")
 
 
 def clean_details(raw):
@@ -574,6 +574,7 @@ def clean_details(raw):
         out["events"].append({
             "id": clean_text(item.get("id"), 40) or f"e{len(out['events']) + 1}",
             "minute": minute,
+            "half": 2 if (etype == "half2" or clean_int(item.get("half"), 1, 2) == 2) else 1,
             "side": "opp" if item.get("side") == "opp" else "club",
             "type": etype,
             "number": clean_text(item.get("number"), 4),
