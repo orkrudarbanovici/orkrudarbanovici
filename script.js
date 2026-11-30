@@ -3464,6 +3464,15 @@ const EVENT_OPTIONS = [
   ['yellow', 'Opomena'], ['susp', 'Isključenje (2 min)'], ['red', 'Crveni karton'], ['timeout', 'Time-out']
 ];
 
+// Trajanje jednog poluvremena po generaciji (minute)
+const HALF_LENGTH_BY_YEAR = { '2010': 25, '2012': 20, '2014': 15 };
+const DEFAULT_HALF_LENGTH = 30;
+
+function halfLength(m) {
+  const year = String((m && m.generation) || '').slice(0, 4);
+  return HALF_LENGTH_BY_YEAR[year] || DEFAULT_HALF_LENGTH;
+}
+
 function sortedEvents(d) {
   return (Array.isArray(d.events) ? d.events : [])
     .map((e, i) => ({ e, i }))
@@ -3480,6 +3489,7 @@ function buildTimelineCard(m, d, info, sides) {
     return card;
   }
 
+  const halfLen = halfLength(m);
   const score = { club: 0, opp: 0 };
   const suspCount = new Map();
   const timeoutCount = { club: 0, opp: 0 };
@@ -3489,7 +3499,7 @@ function buildTimelineCard(m, d, info, sides) {
   events.forEach(ev => {
     const type = EVENT_TYPES[ev.type];
     if (!type) return;
-    const half = ev.minute <= 30 ? 1 : 2;
+    const half = ev.minute <= halfLen ? 1 : 2;
     if (half !== lastHalf) {
       lastHalf = half;
       list.appendChild(h('div', 'tl-half', half === 1 ? '1. POLUVRIJEME' : '2. POLUVRIJEME'));
@@ -3547,7 +3557,7 @@ function buildEventsEditor(m, teams, d, onSaved) {
   const getRoster = () => roster;
 
   body.appendChild(h('div', 'md-hint', roster.length
-    ? 'Dodaj događaje po minutama. Igrača biraš sa spiska igrača ove utakmice.'
+    ? `Dodaj događaje po minutama. Poluvrijeme traje ${halfLength(m)} min (do ${halfLength(m)}' je 1. poluvrijeme). Igrača biraš sa spiska igrača ove utakmice.`
     : 'Prvo upiši spisak igrača u tabu DETALJI (Uredi detalje), pa onda biraj igrače ovdje. Time-out ne traži igrača.'));
 
   const box = document.createElement('div');
@@ -3630,11 +3640,141 @@ function buildEventsEditor(m, teams, d, onSaved) {
   return card;
 }
 
+// ---------------------------------------------------------------------------
+// Statistika utakmice (time-outi + tabela igrača po ekipama)
+// ---------------------------------------------------------------------------
+function matchPlayerStats(m, d) {
+  const out = { club: new Map(), opp: new Map() };
+  const keyOf = (p) => nameKey(p.name) || (p.number ? '#' + p.number : '');
+  const ensure = (side, p) => {
+    const map = out[side];
+    let key = keyOf(p);
+    if (!key) return null;
+    if (!map.has(key) && p.number) {
+      // isti broj, drugačije ime (npr. ispravljen tipfeler) -> isti igrač
+      for (const [k, rec] of map) if (rec.number && String(rec.number) === String(p.number) && !rec.fromEvent) { key = k; break; }
+    }
+    if (!map.has(key)) map.set(key, { name: p.name || '', number: p.number || '', goals: 0, yellow: 0, susp: 0, red: 0, fromEvent: true });
+    return map.get(key);
+  };
+
+  (Array.isArray(d.roster) ? d.roster : []).forEach(p => {
+    const rec = ensure(p.side === 'opp' ? 'opp' : 'club', p);
+    if (rec) rec.fromEvent = false;
+  });
+
+  const events = Array.isArray(d.events) ? d.events : [];
+  if (events.length) {
+    // tok utakmice je izvor istine kad postoji
+    events.forEach(ev => {
+      const t = EVENT_TYPES[ev.type];
+      if (!t || !t.hasPlayer) return;
+      const rec = ensure(ev.side, ev);
+      if (!rec) return;
+      if (ev.type === 'goal' || ev.type === 'goal7') rec.goals++;
+      else if (ev.type === 'yellow') rec.yellow++;
+      else if (ev.type === 'susp') rec.susp++;
+      else if (ev.type === 'red') rec.red++;
+    });
+  } else {
+    (Array.isArray(d.scorers) ? d.scorers : []).forEach(e => {
+      const rec = ensure(e.side, e);
+      if (rec) rec.goals += Number(e.goals) || 0;
+    });
+    (Array.isArray(d.suspensions) ? d.suspensions : []).forEach(e => {
+      const rec = ensure(e.side, e);
+      if (!rec) return;
+      rec.susp += Number(e.count) || 0;
+      if (e.red) rec.red += 1;
+    });
+  }
+
+  const sortFn = (a, b) => (parseInt(a.number, 10) || 999) - (parseInt(b.number, 10) || 999) || a.name.localeCompare(b.name, 'bs');
+  return { club: [...out.club.values()].sort(sortFn), opp: [...out.opp.values()].sort(sortFn) };
+}
+
+function buildTimeoutsCard(m, d, info, sides) {
+  const card = mdCard('TIME-OUTI PO EKIPAMA');
+  const body = card.querySelector('.md-card-body');
+  const halfLen = halfLength(m);
+  const events = sortedEvents(d).filter(e => e.type === 'timeout');
+  const wrap = h('div', 'st-to-wrap');
+
+  [sides.home, sides.away].forEach(key => {
+    const col = h('div', 'st-to-col');
+    col.appendChild(h('div', 'st-to-team ' + key, info[key].name));
+    let list = events.filter(e => e.side === key);
+    if (!list.length) {
+      const n = Number(key === 'club' ? d.timeoutsClub : d.timeoutsOpp) || 0;
+      list = Array.from({ length: n }, () => null);
+    }
+    if (!list.length) col.appendChild(h('div', 'md-empty', 'Nije uzet time-out.'));
+    list.forEach((e, i) => {
+      const row = h('div', 'st-to-row');
+      row.appendChild(h('strong', '', 'TO' + (i + 1)));
+      if (e) row.appendChild(h('span', '', `${e.minute <= halfLen ? '1' : '2'}. P · ${e.minute}'`));
+      col.appendChild(row);
+    });
+    wrap.appendChild(col);
+  });
+  body.appendChild(wrap);
+  return card;
+}
+
+function buildTeamStatsCard(key, info, rows) {
+  const card = mdCard(info[key].name.toUpperCase());
+  card.classList.add('st-card');
+  card.querySelector('.md-card-title').classList.add('st-title', key);
+  const body = card.querySelector('.md-card-body');
+  if (!rows.length) {
+    body.appendChild(h('div', 'md-empty', 'Nema igrača na spisku.'));
+    return card;
+  }
+  const showRed = rows.some(r => r.red > 0);
+  const table = h('table', 'st-table');
+  const head = document.createElement('tr');
+  ['#', 'IGRAČ', 'GOLOVI', 'OPOMENE', 'ISKLJUČENJA'].concat(showRed ? ['CRVENI'] : []).forEach((t, i) => {
+    head.appendChild(h('th', i === 1 ? 'left' : '', t));
+  });
+  const thead = document.createElement('thead');
+  thead.appendChild(head);
+  table.appendChild(thead);
+
+  const tbody = document.createElement('tbody');
+  rows.forEach(r => {
+    const tr = document.createElement('tr');
+    tr.appendChild(h('td', 'num', r.number || ''));
+    tr.appendChild(h('td', 'left pname', r.name || '—'));
+    const cell = (v, cls) => tr.appendChild(h('td', 'val' + (v ? ' ' + cls : ' zero'), String(v)));
+    cell(r.goals, 'goals');
+    cell(r.yellow, 'yellow');
+    cell(r.susp, 'susp');
+    if (showRed) cell(r.red, 'red');
+    tbody.appendChild(tr);
+  });
+  table.appendChild(tbody);
+  const scroll = h('div', 'st-scroll');
+  scroll.appendChild(table);
+  body.appendChild(scroll);
+  return card;
+}
+
+function buildStatsPanel(m, d, info, sides) {
+  const frag = document.createDocumentFragment();
+  frag.appendChild(buildTimeoutsCard(m, d, info, sides));
+  const stats = matchPlayerStats(m, d);
+  const grid = h('div', 'st-grid');
+  [sides.home, sides.away].forEach(key => grid.appendChild(buildTeamStatsCard(key, info, stats[key])));
+  frag.appendChild(grid);
+  return frag;
+}
+
 function buildMatchTabs(active, onChange) {
   const bar = h('div', 'md-tabs');
-  [['details', 'DETALJI'], ['flow', 'TOK UTAKMICE']].forEach(([key, label]) => {
+  [['details', 'DETALJI'], ['stats', 'STATISTIKA'], ['flow', 'TOK UTAKMICE']].forEach(([key, label]) => {
     const btn = h('button', 'md-tab' + (key === active ? ' active' : ''), label);
     btn.type = 'button';
+    btn.dataset.tab = key;
     btn.addEventListener('click', () => onChange(key));
     bar.appendChild(btn);
   });
@@ -3675,8 +3815,12 @@ async function renderMatchDetail() {
     const panel = h('div', 'md-panel');
     const showTab = (key) => {
       currentMatchTab = key;
-      tabs.querySelectorAll('.md-tab').forEach((b, i) => b.classList.toggle('active', (i === 0) === (key === 'details')));
+      tabs.querySelectorAll('.md-tab').forEach(b => b.classList.toggle('active', b.dataset.tab === key));
       panel.innerHTML = '';
+      if (key === 'stats') {
+        panel.appendChild(buildStatsPanel(m, d, info, sides));
+        return;
+      }
       if (key === 'flow') {
         panel.appendChild(buildTimelineCard(m, d, info, sides));
         if (isAdmin()) panel.appendChild(buildEventsEditor(m, teams, d, renderMatchDetail));
@@ -3687,9 +3831,6 @@ async function renderMatchDetail() {
       grid.appendChild(buildHalvesCard(m, d, info));
       grid.appendChild(buildScorersCard(m, d, info, sides));
       panel.appendChild(grid);
-      panel.appendChild(buildSuspensionsCard(m, d, info, sides));
-      const rosterCard = buildRosterCard(m, d, info, sides);
-      if (rosterCard) panel.appendChild(rosterCard);
       if (isAdmin()) panel.appendChild(buildDetailsEditor(m, teams, items, playersMeta));
     };
     const tabs = buildMatchTabs(currentMatchTab, showTab);
