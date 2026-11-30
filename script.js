@@ -3786,7 +3786,6 @@ function buildTimeoutsCard(m, d, info, sides) {
 
 function buildTeamStatsCard(key, info, rows) {
   const card = mdCard(info[key].name.toUpperCase());
-  card.classList.add('st-card');
   card.querySelector('.md-card-title').classList.add('st-title', key);
   const body = card.querySelector('.md-card-body');
   if (!rows.length) {
