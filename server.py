@@ -506,6 +506,9 @@ def clean_int(value, low=0, high=999):
     return max(low, min(high, number))
 
 
+MATCH_EVENT_TYPES = ("goal", "goal7", "miss7", "yellow", "susp", "red", "timeout")
+
+
 def clean_details(raw):
     """Whitelists and limits the match-details object (scorers, timeouts, suspensions)."""
     if not isinstance(raw, dict):
@@ -523,6 +526,7 @@ def clean_details(raw):
         "roster": [],
         "scorers": [],
         "suspensions": [],
+        "events": [],
     }
     for item in as_list(raw.get("roster"), 80):
         if not isinstance(item, dict):
@@ -557,6 +561,24 @@ def clean_details(raw):
                 "count": clean_int(item.get("count"), 0, 9) or 0,
                 "red": bool(item.get("red")),
             })
+    # Tok utakmice: gol, 7m gol, promasen 7m, opomena, iskljucenje, crveni, time-out
+    for item in as_list(raw.get("events"), 300):
+        if not isinstance(item, dict):
+            continue
+        etype = clean_text(item.get("type"), 12)
+        if etype not in MATCH_EVENT_TYPES:
+            continue
+        minute = clean_int(item.get("minute"), 0, 90)
+        if minute is None:
+            continue
+        out["events"].append({
+            "id": clean_text(item.get("id"), 40) or f"e{len(out['events']) + 1}",
+            "minute": minute,
+            "side": "opp" if item.get("side") == "opp" else "club",
+            "type": etype,
+            "number": clean_text(item.get("number"), 4),
+            "name": clean_text(item.get("name")),
+        })
     return out
 
 
