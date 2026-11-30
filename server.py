@@ -406,6 +406,13 @@ def init_db():
                 updated BIGINT NOT NULL DEFAULT 0
             )
         """)
+        # Postavke odbrojavanja do sljedeće utakmice (admin bira koja se prikazuje)
+        db_execute(conn, """
+            CREATE TABLE IF NOT EXISTS club_settings (
+                key TEXT PRIMARY KEY,
+                value TEXT
+            )
+        """)
         # Golovi generacije (zabijeni / primljeni) - unosi admin ručno
         db_execute(conn, "ALTER TABLE club_standings ADD COLUMN IF NOT EXISTS goals_for INTEGER")
         db_execute(conn, "ALTER TABLE club_standings ADD COLUMN IF NOT EXISTS goals_against INTEGER")
@@ -1419,6 +1426,41 @@ def save_matches():
             db_execute(conn, UPSERT_MATCH_SQL, row)
         conn.commit()
         return jsonify({"ok": True, "saved": len(rows)})
+    finally:
+        conn.close()
+
+
+@app.route('/api/countdown', methods=['GET'])
+def get_countdown_setting():
+    """Koju utakmicu prikazuje odbrojavanje (matchId) ili None = automatski najbliža."""
+    conn = get_db_connection()
+    try:
+        row = db_fetchone(conn, "SELECT value FROM club_settings WHERE key = %s", ("countdown_match",))
+        match_id = (row["value"] if row else None) or None
+        return jsonify({"matchId": match_id})
+    finally:
+        conn.close()
+
+
+@app.route('/api/countdown', methods=['POST'])
+def set_countdown_setting():
+    denied = admin_required()
+    if denied:
+        return denied
+    data = request.get_json(silent=True) or {}
+    match_id = str(data.get("matchId") or "").strip()[:80]
+    conn = get_db_connection()
+    try:
+        db_execute(
+            conn,
+            """
+            INSERT INTO club_settings (key, value) VALUES (%s, %s)
+            ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value
+            """,
+            ("countdown_match", match_id)
+        )
+        conn.commit()
+        return jsonify({"ok": True, "matchId": match_id or None})
     finally:
         conn.close()
 
