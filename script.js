@@ -2723,9 +2723,11 @@ function initMatches() {
 // Detalji utakmice
 // ---------------------------------------------------------------------------
 let currentMatchId = null;
+let currentMatchTab = 'details';
 
 function openMatchDetail(id) {
   currentMatchId = id;
+  currentMatchTab = 'details';
   showView('matchDetail');
   window.scrollTo(0, 0);
 }
@@ -3419,7 +3421,8 @@ function buildDetailsEditor(m, teams, allMatches, playersMeta) {
       timeoutsOpp: parseInt(toOpp.value, 10) || 0,
       roster: getRoster().map(({ rid, ...p }) => p),
       scorers,
-      suspensions
+      suspensions,
+      events: Array.isArray(d.events) ? d.events : []
     };
 
     save.disabled = true;
@@ -3441,6 +3444,201 @@ function buildRosterCard(m, d, info, sides) {
     buildPlayerColumns(m, info, sides, roster, () => {}, 'Nema igrača na spisku.')
   );
   return card;
+}
+
+// ---------------------------------------------------------------------------
+// Tok utakmice (događaji po minutama)
+// ---------------------------------------------------------------------------
+const EVENT_TYPES = {
+  goal:    { label: 'GOL',          cls: 'goal',    hasPlayer: true,  scores: true },
+  goal7:   { label: '7m GOL',       cls: 'goal7',   hasPlayer: true,  scores: true },
+  miss7:   { label: '7m PROMAŠAJ',  cls: 'miss7',   hasPlayer: true,  scores: false },
+  yellow:  { label: 'OPOMENA',      cls: 'yellow',  hasPlayer: true,  scores: false },
+  susp:    { label: 'ISKLJUČENJE',  cls: 'susp',    hasPlayer: true,  scores: false },
+  red:     { label: 'CRVENI',       cls: 'red',     hasPlayer: true,  scores: false },
+  timeout: { label: 'TIME-OUT',     cls: 'timeout', hasPlayer: false, scores: false }
+};
+
+const EVENT_OPTIONS = [
+  ['goal', 'Gol'], ['goal7', '7m gol (penal)'], ['miss7', '7m promašaj'],
+  ['yellow', 'Opomena'], ['susp', 'Isključenje (2 min)'], ['red', 'Crveni karton'], ['timeout', 'Time-out']
+];
+
+function sortedEvents(d) {
+  return (Array.isArray(d.events) ? d.events : [])
+    .map((e, i) => ({ e, i }))
+    .sort((a, b) => (a.e.minute - b.e.minute) || (a.i - b.i))
+    .map(x => x.e);
+}
+
+function buildTimelineCard(m, d, info, sides) {
+  const card = mdCard('TOK UTAKMICE');
+  const body = card.querySelector('.md-card-body');
+  const events = sortedEvents(d);
+  if (!events.length) {
+    body.appendChild(h('div', 'md-empty', 'Tok utakmice još nije unesen.'));
+    return card;
+  }
+
+  const score = { club: 0, opp: 0 };
+  const suspCount = new Map();
+  const timeoutCount = { club: 0, opp: 0 };
+  const list = h('div', 'tl-list');
+  let lastHalf = 0;
+
+  events.forEach(ev => {
+    const type = EVENT_TYPES[ev.type];
+    if (!type) return;
+    const half = ev.minute <= 30 ? 1 : 2;
+    if (half !== lastHalf) {
+      lastHalf = half;
+      list.appendChild(h('div', 'tl-half', half === 1 ? '1. POLUVRIJEME' : '2. POLUVRIJEME'));
+    }
+
+    let badgeText = type.label;
+    if (type.scores) score[ev.side]++;
+    if (ev.type === 'susp') {
+      const k = ev.side + '|' + nameKey(ev.name || ev.number);
+      const n = (suspCount.get(k) || 0) + 1;
+      suspCount.set(k, n);
+      badgeText += ' ' + n;
+    }
+    if (ev.type === 'timeout') {
+      timeoutCount[ev.side]++;
+      badgeText += ' ' + timeoutCount[ev.side];
+    }
+
+    // lijevo = domaćin, desno = gost (boja ostaje vezana za ekipu)
+    const row = h('div', 'tl-row ' + (ev.side === 'club' ? 'club' : 'opp') + (ev.side === sides.home ? ' left' : ' right'));
+    const minute = h('span', 'tl-min', `${ev.minute}'`);
+    const badge = h('span', 'tl-badge ' + type.cls, badgeText);
+
+    const who = h('span', 'tl-who');
+    if (type.hasPlayer) {
+      who.appendChild(h('span', 'tl-name', ev.name || (ev.number ? '#' + ev.number : '—')));
+      if (ev.number) who.appendChild(h('span', 'tl-num', ` (${ev.number})`));
+    } else {
+      who.appendChild(h('span', 'tl-name muted', '—'));
+    }
+
+    const parts = [minute, badge];
+    if (type.scores) {
+      const homeKey = sides.home;
+      const awayKey = sides.away;
+      parts.push(h('span', 'tl-score', `${score[homeKey]}:${score[awayKey]}`));
+    }
+    parts.push(who);
+    if (ev.side !== sides.home) parts.reverse();
+    row.append(...parts);
+    list.appendChild(row);
+  });
+
+  body.appendChild(list);
+  return card;
+}
+
+function buildEventsEditor(m, teams, d, onSaved) {
+  const info = matchTeamInfo(m, teams);
+  const card = mdCard('UREDI TOK UTAKMICE (ADMIN)');
+  const body = card.querySelector('.md-card-body');
+  body.classList.add('md-editor');
+
+  const roster = (Array.isArray(d.roster) ? d.roster : []).map((p, i) => ({ ...p, rid: 'r' + i }));
+  const getRoster = () => roster;
+
+  body.appendChild(h('div', 'md-hint', roster.length
+    ? 'Dodaj događaje po minutama. Igrača biraš sa spiska igrača ove utakmice.'
+    : 'Prvo upiši spisak igrača u tabu DETALJI (Uredi detalje), pa onda biraj igrače ovdje. Time-out ne traži igrača.'));
+
+  const box = document.createElement('div');
+  body.appendChild(box);
+
+  const syncRow = (row) => {
+    const type = EVENT_TYPES[row.querySelector('.sel-type').value];
+    row.querySelector('.sel-player').style.display = type && type.hasPlayer ? '' : 'none';
+  };
+
+  const addRow = (data = {}) => {
+    const row = h('div', 'md-row tl-edit-row');
+    row.dataset.id = data.id || ('e' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5));
+
+    const minute = inputEl('in-small in-minute', 'number', data.minute != null ? data.minute : '', "min", { min: 0, max: 90 });
+    const side = sideSelect(info, data.side);
+    side.classList.add('sel-side');
+    const type = document.createElement('select');
+    type.className = 'sel-type';
+    EVENT_OPTIONS.forEach(([val, label]) => { const o = h('option', '', label); o.value = val; type.appendChild(o); });
+    type.value = EVENT_TYPES[data.type] ? data.type : 'goal';
+    const player = document.createElement('select');
+    player.className = 'sel-player';
+    const remove = h('button', 'btn secondary small', '×');
+    remove.type = 'button';
+
+    side.addEventListener('change', () => fillPlayerSelect(player, side.value, getRoster));
+    type.addEventListener('change', () => syncRow(row));
+    remove.addEventListener('click', () => row.remove());
+
+    row.append(minute, side, type, player, remove);
+    box.appendChild(row);
+    fillPlayerSelect(player, side.value, getRoster, data.name || data.number ? data : null);
+    syncRow(row);
+  };
+  sortedEvents(d).forEach(addRow);
+
+  const btns = h('div', 'md-btns');
+  const add = h('button', 'btn secondary small', '+ Dodaj događaj');
+  add.type = 'button';
+  add.addEventListener('click', () => {
+    const rows = [...box.querySelectorAll('.tl-edit-row')];
+    const last = rows.length ? parseInt(rows[rows.length - 1].querySelector('.in-minute').value, 10) : NaN;
+    addRow({ minute: Number.isNaN(last) ? '' : last });
+  });
+  btns.appendChild(add);
+  body.appendChild(btns);
+
+  const actions = h('div', 'md-actions');
+  const save = h('button', 'btn', 'Spremi tok utakmice');
+  save.type = 'button';
+  actions.appendChild(save);
+  body.appendChild(actions);
+
+  save.addEventListener('click', async () => {
+    const events = [];
+    for (const row of box.querySelectorAll('.tl-edit-row')) {
+      const minute = parseInt(row.querySelector('.in-minute').value, 10);
+      const typeKey = row.querySelector('.sel-type').value;
+      const type = EVENT_TYPES[typeKey];
+      const opt = row.querySelector('.sel-player').selectedOptions[0];
+      const hasPlayer = !!(opt && opt.value);
+      if (Number.isNaN(minute)) return alert('Svaki događaj mora imati minutu (0–90).');
+      if (type.hasPlayer && !hasPlayer) return alert('Izaberi igrača za događaj: ' + type.label + ' (' + minute + "').");
+      events.push({
+        id: row.dataset.id,
+        minute,
+        side: row.querySelector('.sel-side').value,
+        type: typeKey,
+        number: type.hasPlayer ? (opt.dataset.number || '') : '',
+        name: type.hasPlayer ? (opt.dataset.name || '') : ''
+      });
+    }
+    save.disabled = true;
+    const ok = await upsertMatch({ ...m, details: { ...d, events } });
+    save.disabled = false;
+    if (ok) onSaved();
+  });
+
+  return card;
+}
+
+function buildMatchTabs(active, onChange) {
+  const bar = h('div', 'md-tabs');
+  [['details', 'DETALJI'], ['flow', 'TOK UTAKMICE']].forEach(([key, label]) => {
+    const btn = h('button', 'md-tab' + (key === active ? ' active' : ''), label);
+    btn.type = 'button';
+    btn.addEventListener('click', () => onChange(key));
+    bar.appendChild(btn);
+  });
+  return bar;
 }
 
 async function renderMatchDetail() {
@@ -3471,17 +3669,33 @@ async function renderMatchDetail() {
   const sides = matchSides(m);
 
   body.appendChild(buildMatchHero(m, teams));
-  body.appendChild(buildMatchInfo(m));
+  if (!m.played) body.appendChild(buildMatchInfo(m));
 
   if (m.played) {
-    const grid = h('div', 'md-grid');
-    grid.appendChild(buildHalvesCard(m, d, info));
-    grid.appendChild(buildScorersCard(m, d, info, sides));
-    body.appendChild(grid);
-    body.appendChild(buildSuspensionsCard(m, d, info, sides));
-    const rosterCard = buildRosterCard(m, d, info, sides);
-    if (rosterCard) body.appendChild(rosterCard);
-    if (isAdmin()) body.appendChild(buildDetailsEditor(m, teams, items, playersMeta));
+    const panel = h('div', 'md-panel');
+    const showTab = (key) => {
+      currentMatchTab = key;
+      tabs.querySelectorAll('.md-tab').forEach((b, i) => b.classList.toggle('active', (i === 0) === (key === 'details')));
+      panel.innerHTML = '';
+      if (key === 'flow') {
+        panel.appendChild(buildTimelineCard(m, d, info, sides));
+        if (isAdmin()) panel.appendChild(buildEventsEditor(m, teams, d, renderMatchDetail));
+        return;
+      }
+      panel.appendChild(buildMatchInfo(m));
+      const grid = h('div', 'md-grid');
+      grid.appendChild(buildHalvesCard(m, d, info));
+      grid.appendChild(buildScorersCard(m, d, info, sides));
+      panel.appendChild(grid);
+      panel.appendChild(buildSuspensionsCard(m, d, info, sides));
+      const rosterCard = buildRosterCard(m, d, info, sides);
+      if (rosterCard) panel.appendChild(rosterCard);
+      if (isAdmin()) panel.appendChild(buildDetailsEditor(m, teams, items, playersMeta));
+    };
+    const tabs = buildMatchTabs(currentMatchTab, showTab);
+    body.appendChild(tabs);
+    body.appendChild(panel);
+    showTab(currentMatchTab);
   } else {
     body.appendChild(h('div', 'md-note', 'Strijelci, timeouti i isključenja bit će dostupni nakon što se upiše rezultat utakmice.'));
   }
