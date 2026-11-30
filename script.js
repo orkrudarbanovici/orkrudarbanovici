@@ -3545,7 +3545,7 @@ function buildPlayerMatchRow(game) {
   const awayName = m.location === 'home' ? m.opponent : CLUB_NAME;
   const left = document.createElement('div');
   left.appendChild(h('strong', '', `${homeName} ${m.homeScore} : ${m.awayScore} ${awayName}`));
-  left.appendChild(h('div', 'match-meta', [formatDate(m.datetime), m.competition, m.generation].filter(Boolean).join(' • ')));
+  left.appendChild(h('div', 'match-meta', [formatDate(m.datetime), m.competition].filter(Boolean).join(' • ')));
 
   const right = h('div', 'pl-stats');
   const badge = matchResultBadge(m);
@@ -3712,11 +3712,45 @@ async function renderPlayerPage() {
   });
   body.appendChild(stats);
 
-  // Po utakmicama
-  const card = mdCard('PO UTAKMICAMA');
-  const cardBody = card.querySelector('.md-card-body');
-  pl.games.forEach(game => cardBody.appendChild(buildPlayerMatchRow(game)));
-  body.appendChild(card);
+  // Po generacijama: prvo najmlađa generacija, pa starije; utakmice bez generacije na kraju
+  const order = [...PLAYER_GENERATIONS].reverse();
+  const groups = new Map();
+  pl.games.forEach(game => {
+    const gen = game.match.generation || '';
+    if (!groups.has(gen)) groups.set(gen, []);
+    groups.get(gen).push(game);
+  });
+  const rank = (gen) => {
+    if (!gen) return 999;
+    const i = order.indexOf(gen);
+    return i === -1 ? 500 : i;
+  };
+  [...groups.keys()].sort((a, b) => rank(a) - rank(b)).forEach(gen => {
+    const games = groups.get(gen);
+    const goals = games.reduce((n, g) => n + g.goals, 0);
+    const susp = games.reduce((n, g) => n + g.susp, 0);
+    const red = games.reduce((n, g) => n + g.red, 0);
+
+    const card = mdCard(gen ? 'GENERACIJA ' + (STANDINGS_LABELS[gen] || gen).toUpperCase() : 'BEZ GENERACIJE');
+    const cardBody = card.querySelector('.md-card-body');
+
+    const genStats = h('div', 'md-info pl-gen-stats');
+    [
+      ['Utakmice', String(games.length)],
+      ['Golovi', String(goals)],
+      ['Prosjek golova', formatAvg(games.length ? goals / games.length : 0)],
+      ['Isključenja', String(susp) + (red ? ` (+${red} crveni)` : '')]
+    ].forEach(([label, value]) => {
+      const cell = document.createElement('div');
+      cell.appendChild(h('label', '', label));
+      cell.appendChild(h('strong', '', value));
+      genStats.appendChild(cell);
+    });
+    cardBody.appendChild(genStats);
+
+    games.forEach(game => cardBody.appendChild(buildPlayerMatchRow(game)));
+    body.appendChild(card);
+  });
   if (isAdmin()) body.appendChild(buildPlayerProfileEditor(pl, metaEntry));
 }
 
