@@ -3784,6 +3784,45 @@ function buildTimeoutsCard(m, d, info, sides) {
   return card;
 }
 
+// Stilovi taba STATISTIKA (ubacuju se iz skripte, ne ovise o style.css)
+(function injectStatsStyles() {
+  if (document.getElementById('stats-tab-styles')) return;
+  const st = document.createElement('style');
+  st.id = 'stats-tab-styles';
+  st.textContent = `
+.md-panel .st-to-wrap{display:grid;grid-template-columns:1fr 1fr;gap:18px}
+.md-panel .st-to-team{font-size:12px;font-weight:800;letter-spacing:.06em;text-transform:uppercase;margin:0 0 6px}
+.md-panel .st-to-team.club{color:var(--accent)}
+.md-panel .st-to-team.opp{color:#60a5fa}
+.md-panel .st-to-row{display:flex;justify-content:space-between;align-items:center;gap:10px;min-height:36px;padding:0 2px;border-bottom:1px solid var(--line);font-size:13px}
+.md-panel .st-to-row:last-child{border-bottom:none}
+.md-panel .st-to-row strong{font-weight:800;color:var(--text)}
+.md-panel .st-to-row span{color:var(--muted);font-size:12px;white-space:nowrap}
+.md-panel .st-grid{display:grid;grid-template-columns:1fr 1fr;gap:14px;align-items:start}
+.md-panel .st-grid .md-card{margin-bottom:0}
+.md-panel .st-grid .md-card-body{padding:0}
+.md-panel .st-grid .md-card-title.opp{color:#60a5fa;background:linear-gradient(90deg,rgba(96,165,250,0.18),transparent)}
+.md-panel .st-scroll{overflow-x:auto}
+.md-panel .st-table{width:100%;border-collapse:collapse;font-size:13px;font-variant-numeric:tabular-nums}
+.md-panel .st-table th{height:34px;padding:0 8px;font-size:10px;font-weight:800;letter-spacing:.08em;color:var(--muted);text-align:center;white-space:nowrap;border-bottom:1px solid var(--line);background:rgba(255,255,255,0.02)}
+.md-panel .st-table td{height:36px;padding:0 8px;text-align:center;border-bottom:1px solid var(--line);vertical-align:middle}
+.md-panel .st-table tbody tr:last-child td{border-bottom:none}
+.md-panel .st-table th:first-child,.md-panel .st-table td.num{width:42px;padding-left:14px;text-align:left;color:var(--muted);font-weight:600}
+.md-panel .st-table th.left,.md-panel .st-table td.left{text-align:left}
+.md-panel .st-table td.pname{font-weight:700;color:var(--text);white-space:nowrap}
+.md-panel .st-table td.val{font-weight:800;color:var(--text)}
+.md-panel .st-table td.val.zero{color:var(--muted);opacity:.4;font-weight:400}
+.md-panel .st-table td.yellow{color:#facc15}
+.md-panel .st-table td.susp{color:#fdba74}
+.md-panel .st-table td.red{color:#fca5a5}
+.md-panel .st-table tr.clickable{cursor:pointer;transition:background .15s ease}
+.md-panel .st-table tr.clickable:hover,.md-panel .st-table tr.clickable:focus-visible{background:rgba(74,222,128,0.09);outline:none}
+.md-panel .st-table tr.clickable:hover td.pname,.md-panel .st-table tr.clickable:focus-visible td.pname{color:var(--accent-3)}
+@media (max-width:760px){.md-panel .st-grid{grid-template-columns:1fr}.md-panel .st-to-wrap{gap:12px}}
+`;
+  document.head.appendChild(st);
+})();
+
 function buildTeamStatsCard(key, info, rows) {
   const card = mdCard(info[key].name.toUpperCase());
   card.querySelector('.md-card-title').classList.add('st-title', key);
@@ -3792,10 +3831,9 @@ function buildTeamStatsCard(key, info, rows) {
     body.appendChild(h('div', 'md-empty', 'Nema igrača na spisku.'));
     return card;
   }
-  const showRed = rows.some(r => r.red > 0);
   const table = h('table', 'st-table');
   const head = document.createElement('tr');
-  ['#', 'IGRAČ', 'GOLOVI', 'OPOMENE', 'ISKLJUČENJA'].concat(showRed ? ['CRVENI'] : []).forEach((t, i) => {
+  ['#', 'IGRAČ', 'GOLOVI', 'OPOMENE', 'ISKLJUČENJA'].forEach((t, i) => {
     head.appendChild(h('th', i === 1 ? 'left' : '', t));
   });
   const thead = document.createElement('thead');
@@ -3805,13 +3843,27 @@ function buildTeamStatsCard(key, info, rows) {
   const tbody = document.createElement('tbody');
   rows.forEach(r => {
     const tr = document.createElement('tr');
+    if (key === 'club' && r.name) {
+      tr.classList.add('clickable');
+      tr.title = 'Statistika igrača';
+      tr.tabIndex = 0;
+      const go = () => openPlayer(nameKey(r.name));
+      tr.addEventListener('click', go);
+      tr.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); go(); } });
+    }
     tr.appendChild(h('td', 'num', r.number || ''));
     tr.appendChild(h('td', 'left pname', r.name || '—'));
     const cell = (v, cls) => tr.appendChild(h('td', 'val' + (v ? ' ' + cls : ' zero'), String(v)));
     cell(r.goals, 'goals');
     cell(r.yellow, 'yellow');
-    cell(r.susp, 'susp');
-    if (showRed) cell(r.red, 'red');
+    const suspCell = cell(r.susp, 'susp');
+    // mali crveni kartonćić pored broja isključenja (po jedan za svaki crveni karton)
+    for (let i = 0; i < (r.red || 0); i++) {
+      const card = document.createElement('span');
+      card.title = 'Crveni karton';
+      card.style.cssText = 'display:inline-block;width:8px;height:11px;margin-left:6px;vertical-align:-1px;border-radius:2px;background:#ef4444;box-shadow:0 0 0 1px rgba(0,0,0,0.25)';
+      suspCell.appendChild(card);
+    }
     tbody.appendChild(tr);
   });
   table.appendChild(tbody);
