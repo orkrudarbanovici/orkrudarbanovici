@@ -2430,6 +2430,160 @@ function populateOpponentSelect(teams) {
   if ([...sel.options].some(o => o.value === previous)) sel.value = previous;
 }
 
+// ---- Odbrojavanje do sljedeće utakmice ----
+const COUNTDOWN_LIVE_MS = 3 * 60 * 60 * 1000; // nakon početka se 3 sata smatra da je utakmica u toku
+let countdownTimer = null;
+
+function pickCountdownMatch(upcoming, setting) {
+  const now = Date.now();
+  const startOf = (m) => new Date(m.datetime).getTime();
+  const alive = upcoming.filter(m => startOf(m) + COUNTDOWN_LIVE_MS > now); // otkazane/zaboravljene iz prošlosti se preskaču
+  if (setting && setting.matchId) {
+    const chosen = upcoming.find(m => m.id === setting.matchId);
+    if (chosen) return chosen;
+  }
+  return alive[0] || null;
+}
+
+function paintCountdown(upcoming, teams, setting) {
+  const panel = $('panelUpcoming');
+  if (!panel) return;
+  let box = $('nextMatchHero');
+  if (!box) {
+    box = h('div', 'nm-wrap');
+    box.id = 'nextMatchHero';
+    panel.insertBefore(box, panel.firstChild);
+  }
+  if (countdownTimer) { clearInterval(countdownTimer); countdownTimer = null; }
+  box.innerHTML = '';
+
+  const m = pickCountdownMatch(upcoming, setting);
+  if (!m) {
+    const empty = h('div', 'nm-hero nm-empty');
+    empty.appendChild(h('div', 'nm-kicker', 'SLJEDEĆA UTAKMICA'));
+    empty.appendChild(h('div', 'nm-empty-text', 'Još nema zakazane utakmice'));
+    box.appendChild(empty);
+    if (isAdmin()) box.appendChild(buildCountdownAdmin(upcoming, setting, null));
+    return;
+  }
+
+  const hero = h('div', 'nm-hero');
+  hero.appendChild(h('div', 'nm-glow'));
+  hero.appendChild(h('div', 'nm-grain'));
+  hero.appendChild(h('div', 'nm-bar nm-bar-top'));
+  hero.appendChild(h('div', 'nm-bar nm-bar-bottom'));
+
+  const inner = h('div', 'nm-inner');
+  const kicker = h('div', 'nm-kicker', m.competition ? 'SLJEDEĆA UTAKMICA • ' + m.competition.toUpperCase() : 'SLJEDEĆA UTAKMICA');
+  inner.appendChild(kicker);
+
+  const homeName = m.location === 'home' ? CLUB_NAME : m.opponent;
+  const awayName = m.location === 'home' ? m.opponent : CLUB_NAME;
+  const side = (name) => {
+    const s = h('div', 'nm-team');
+    const badge = name === CLUB_NAME ? (teams[name] || CLUB_BADGE) : teams[name];
+    const ring = h('div', 'nm-badge');
+    if (badge) {
+      const img = document.createElement('img');
+      img.alt = '';
+      img.src = badge;
+      ring.appendChild(img);
+    } else {
+      ring.appendChild(h('span', 'nm-badge-ph', name.charAt(0).toUpperCase()));
+    }
+    s.appendChild(ring);
+    s.appendChild(h('div', 'nm-team-name', name));
+    return s;
+  };
+  const versus = h('div', 'nm-versus');
+  versus.append(side(homeName), h('div', 'nm-vs', 'VS'), side(awayName));
+  inner.appendChild(versus);
+
+  const clock = h('div', 'nm-clock');
+  const units = [['dana', 'DANA'], ['hours', 'SATI'], ['mins', 'MINUTA'], ['secs', 'SEKUNDI']];
+  const cells = {};
+  units.forEach(([key, label]) => {
+    const c = h('div', 'nm-cell');
+    const num = h('div', 'nm-num', '00');
+    c.append(num, h('div', 'nm-unit', label));
+    clock.appendChild(c);
+    cells[key] = num;
+  });
+  const live = h('div', 'nm-live');
+  live.hidden = true;
+  live.append(h('span', 'nm-live-dot'), document.createTextNode('UTAKMICA JE U TOKU'));
+  inner.append(clock, live);
+
+  const when = `${formatDate(m.datetime)} • ${formatTime(m.datetime)}`;
+  const info = [when, m.location === 'home' ? 'Kući' : 'Gostujuća'];
+  if (m.generation) info.push(m.generation);
+  if (m.friendly) info.push('Prijateljska');
+  inner.appendChild(h('div', 'nm-meta', info.join('  •  ')));
+
+  hero.appendChild(inner);
+  box.appendChild(hero);
+  if (isAdmin()) box.appendChild(buildCountdownAdmin(upcoming, setting, m));
+
+  const start = new Date(m.datetime).getTime();
+  const pad = (n) => String(n).padStart(2, '0');
+  const tick = () => {
+    if (!document.body.contains(hero)) { clearInterval(countdownTimer); countdownTimer = null; return; }
+    const diff = start - Date.now();
+    if (diff <= 0) {
+      clock.hidden = true;
+      live.hidden = diff < -COUNTDOWN_LIVE_MS;
+      hero.classList.add('is-live');
+      return;
+    }
+    clock.hidden = false;
+    live.hidden = true;
+    hero.classList.remove('is-live');
+    const total = Math.floor(diff / 1000);
+    cells.dana.textContent = pad(Math.floor(total / 86400));
+    cells.hours.textContent = pad(Math.floor((total % 86400) / 3600));
+    cells.mins.textContent = pad(Math.floor((total % 3600) / 60));
+    cells.secs.textContent = pad(total % 60);
+  };
+  tick();
+  countdownTimer = setInterval(tick, 1000);
+}
+
+function buildCountdownAdmin(upcoming, setting, shown) {
+  const panel = h('div', 'nm-admin');
+  panel.appendChild(h('div', 'nm-admin-title', 'Odbrojavanje (admin)'));
+  const row = h('div', 'nm-admin-row');
+  const select = document.createElement('select');
+  const auto = h('option', '', 'Automatski – najbliža utakmica');
+  auto.value = '';
+  select.appendChild(auto);
+  upcoming.forEach(m => {
+    const label = `${formatDate(m.datetime)} ${formatTime(m.datetime)} – ${m.opponent}${m.generation ? ' (' + m.generation + ')' : ''}`;
+    const o = h('option', '', label);
+    o.value = m.id;
+    select.appendChild(o);
+  });
+  select.value = setting && setting.matchId && upcoming.some(m => m.id === setting.matchId) ? setting.matchId : '';
+  const save = h('button', 'small', 'Prikaži');
+  save.type = 'button';
+  save.addEventListener('click', async () => {
+    save.disabled = true;
+    try {
+      await withLoader(() => fetchJson(API_BASE + '/countdown', {
+        method: 'POST',
+        body: JSON.stringify({ matchId: select.value })
+      }), 'Spremam...');
+      renderMatches();
+    } catch (err) {
+      alert('Nije spremljeno: ' + err.message);
+      save.disabled = false;
+    }
+  });
+  row.append(select, save);
+  panel.appendChild(row);
+  panel.appendChild(h('div', 'nm-admin-hint', 'Ako je utakmica otkazana, izaberi sljedeću ovdje ili je obriši. Na automatskom izboru se utakmice koje su prošle bez rezultata preskaču 3 sata nakon početka.'));
+  return panel;
+}
+
 async function renderMatches() {
   const upcomingList = $('upcomingList');
   const resultsList = $('resultsList');
@@ -2452,6 +2606,10 @@ async function renderMatches() {
   resultsList.innerHTML = '';
 
   const upcoming = items.filter(m => !m.played).sort((a, b) => new Date(a.datetime) - new Date(b.datetime));
+
+  let countdownSetting = {};
+  try { countdownSetting = await fetchJson(API_BASE + '/countdown'); } catch (e) { countdownSetting = {}; }
+  paintCountdown(upcoming, teams, countdownSetting || {});
   const results = items
     .filter(m => m.played && m.generation === activeGeneration)
     .sort((a, b) => new Date(b.datetime) - new Date(a.datetime));
