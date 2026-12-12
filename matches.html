@@ -92,7 +92,7 @@
   <script>
     // Same backend address as script.js. If you ever serve the HTML pages from the
     // SAME Render service as the Flask API, you can change this to '/api'.
-    const API_BASE = 'https://orkrudarbanovici-1.onrender.com/api';
+    const API_BASE = 'https://orkrudarbanovici-2.onrender.com/api';
 
     const SESSION_USER_KEY = 'club_session_user';
     const clubName = 'ORK Rudar Banovići';
@@ -160,7 +160,7 @@
         ...options,
         headers: {
           'Content-Type': 'application/json',
-          'X-Club-User': encodeURIComponent(currentUser()),
+          'Authorization': 'Bearer ' + (sessionStorage.getItem('club_session_token') || ''),
           ...(options.headers || {})
         }
       });

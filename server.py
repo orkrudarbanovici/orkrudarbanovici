@@ -12,12 +12,13 @@ import hmac
 import io
 import urllib.request
 import urllib.error
-from urllib.parse import unquote
+import secrets
 import psycopg
 from psycopg.rows import dict_row
 from flask import Flask, request, jsonify, Response, send_file, has_request_context
 from flask_cors import CORS
 from werkzeug.security import generate_password_hash, check_password_hash
+from itsdangerous import URLSafeTimedSerializer, BadSignature
 
 app = Flask(__name__)
 CORS(app, max_age=86400)
@@ -28,6 +29,15 @@ log = logging.getLogger("server")
 DATABASE_URL = os.getenv("DATABASE_URL")
 ADMIN_USERNAME = "admin"
 HASH_PREFIXES = ("scrypt:", "pbkdf2:")
+
+# Tajni kljuc za potpisivanje tokena. Najbolje postaviti SECRET_KEY u Renderu.
+# Ako ga nema, izvodi se iz DATABASE_URL (tajan je i ne mijenja se pri restartu).
+SECRET_KEY = os.getenv("SECRET_KEY", "").strip()
+if not SECRET_KEY:
+    SECRET_KEY = (hashlib.sha256(("ork-token:" + DATABASE_URL).encode("utf-8")).hexdigest()
+                  if DATABASE_URL else secrets.token_hex(32))
+TOKEN_MAX_AGE = 90 * 24 * 3600  # 90 dana
+token_serializer = URLSafeTimedSerializer(SECRET_KEY, salt="ork-auth")
 
 # OneSignal push obavijesti (postavite u environment varijablama na hostingu)
 CLUB_NAME_PUSH = "ORK Rudar Banovići"
@@ -469,18 +479,39 @@ def handle_unexpected_error(exc):
 # Small helpers
 # ---------------------------------------------------------------------------
 
-def is_admin_request():
-    return unquote(request.headers.get("X-Club-User", "")).strip().lower() == ADMIN_USERNAME
+def make_token(username):
+    return token_serializer.dumps({"u": username})
 
 
 def request_user():
-    # Obicni GET zahtjevi salju ime kao ?u= (bez posebnog zaglavlja = bez dodatnog OPTIONS upita)
-    header = unquote(request.headers.get("X-Club-User", "")).strip()
-    return header or str(request.args.get("u", "")).strip()
+    """Ime korisnika iz potpisanog tokena. Prazno ako tokena nema, neispravan je ili istekao.
+    Imenu koje posalje preglednik se NE vjeruje."""
+    kind, _, token = request.headers.get("Authorization", "").partition(" ")
+    if kind != "Bearer" or not token:
+        return ""
+    try:
+        data = token_serializer.loads(token.strip(), max_age=TOKEN_MAX_AGE)
+    except BadSignature:  # obuhvata i istekao token
+        return ""
+    return str(data.get("u", "")) if isinstance(data, dict) else ""
+
+
+def is_admin_request():
+    return request_user().lower() == ADMIN_USERNAME
+
+
+def login_required():
+    """Vraca gresku ako korisnik nije prijavljen, inace None."""
+    if not request_user():
+        return jsonify({"ok": False, "auth": True, "error": "Prijavite se ponovo."}), 401
+    return None
 
 
 def admin_required():
     """Returns an error response if the caller is not admin, otherwise None."""
+    denied = login_required()
+    if denied:
+        return denied
     if not is_admin_request():
         return jsonify({"ok": False, "error": "Admin access required"}), 403
     return None
@@ -744,6 +775,7 @@ def login():
         if ok:
             return jsonify({
                 "ok": True,
+                "token": make_token(user["username"]),
                 "user": {
                     "username": user["username"],
                     "role": user["role"],
@@ -800,7 +832,7 @@ def handle_announcements():
             item_id = str(payload.get("id") or f"ann_{int(time.time()*1000)}")
             title = str(payload.get("title") or "")
             content = str(payload.get("content") or "")
-            author = str(payload.get("author") or "Admin")
+            author = request_user()
             ts = int(payload.get("ts") or time.time()*1000)
 
             already = db_fetchone(conn, "SELECT 1 AS x FROM announcements WHERE id = %s", (item_id,))
@@ -888,7 +920,7 @@ def create_gallery_item():
     item_id = str(payload.get("id") or f"gal_{int(time.time()*1000)}")[:64]
     image = str(payload.get("image") or "")
     description = str(payload.get("description") or "").strip()[:500]
-    author = str(payload.get("author") or "Admin")[:60]
+    author = request_user()[:60]
     ts = to_int_or_none(payload.get("ts")) or int(time.time() * 1000)
 
     if not image.startswith("data:image/") or len(image) > 3_500_000:
@@ -940,6 +972,9 @@ def gallery_image(item_id):
 @app.route('/api/gallery/<item_id>/react', methods=['POST'])
 def react_gallery_item(item_id):
     """One reaction per user per image. value: 'like', 'dislike' or '' (remove)."""
+    denied = login_required()
+    if denied:
+        return denied
     user = request_user()
     value = str((request.get_json(silent=True) or {}).get("value") or "")
     conn = get_db_connection()
@@ -965,6 +1000,9 @@ def react_gallery_item(item_id):
 
 @app.route('/api/gallery/<item_id>/comments', methods=['POST'])
 def add_gallery_comment(item_id):
+    denied = login_required()
+    if denied:
+        return denied
     user = request_user()
     text = str((request.get_json(silent=True) or {}).get("text") or "").strip()[:300]
     if not text:
@@ -996,6 +1034,9 @@ def add_gallery_comment(item_id):
 
 @app.route('/api/gallery/<item_id>/comments/<comment_id>', methods=['DELETE'])
 def delete_gallery_comment(item_id, comment_id):
+    denied = login_required()
+    if denied:
+        return denied
     user = request_user()
     conn = get_db_connection()
     try:
@@ -1052,12 +1093,15 @@ def chat_json(r):
 
 @app.route('/api/chat', methods=['GET', 'POST'])
 def handle_chat():
+    denied = login_required()
+    if denied:
+        return denied
     conn = get_db_connection()
     try:
         if request.method == 'POST':
             payload = request.get_json(silent=True) or {}
             msg_id = str(payload.get("id") or f"msg_{int(time.time()*1000)}")[:64]
-            sender = (request_user() or str(payload.get("sender") or "Anonimno")).strip()[:60]
+            sender = request_user()[:60]
             text = str(payload.get("text") or "").strip()[:1000]
             image = str(payload.get("image") or "")
             if image and (not image.startswith("data:image/") or len(image) > 3_500_000):
@@ -1179,6 +1223,9 @@ def clean_attendance_entries(value):
 
 @app.route('/api/attendance', methods=['GET', 'POST'])
 def handle_attendance():
+    denied = login_required()
+    if denied:
+        return denied
     if request.method == 'POST':
         denied = admin_required()
         if denied:
@@ -1312,9 +1359,10 @@ TYPING_TTL_MS = 5000
 def chat_typing():
     """POST: javlja da korisnik pise (ili da je prestao: {"typing": false}).
     GET: vraca imena ostalih korisnika koji pisu u zadnjih nekoliko sekundi."""
+    denied = login_required()
+    if denied:
+        return denied
     me = request_user()
-    if not me:
-        return jsonify({"typing": []}) if request.method == 'GET' else jsonify({"ok": True})
     now = int(time.time() * 1000)
     conn = get_db_connection()
     try:
@@ -1658,6 +1706,9 @@ def get_avatar():
 
 @app.route('/api/users/<username>/avatar', methods=['PUT'])
 def update_avatar(username):
+    denied = login_required()
+    if denied:
+        return denied
     # Svako smije mijenjati samo svoju sliku
     if request_user().lower() != username.strip().lower():
         return jsonify({"ok": False, "error": "Not allowed"}), 403

@@ -4,6 +4,7 @@
 // Adresa servera se podešava u index.html (window.API_ORIGIN); ovo je rezervna vrijednost.
 const API_BASE = (window.API_ORIGIN || 'https://orkrudarbanovici-1.onrender.com') + '/api';
 const SESSION_USER_KEY = 'club_session_user';
+const SESSION_TOKEN_KEY = 'club_session_token';
 const CLUB_NAME = 'ORK Rudar Banovići';
 const CLUB_BADGE = 'rudar.png';
 
@@ -33,8 +34,24 @@ function currentUser() {
 function setCurrentUser(name) {
   try {
     if (name) sessionStorage.setItem(SESSION_USER_KEY, name);
-    else sessionStorage.removeItem(SESSION_USER_KEY);
+    else {
+      sessionStorage.removeItem(SESSION_USER_KEY);
+      sessionStorage.removeItem(SESSION_TOKEN_KEY);
+    }
   } catch (e) { /* ignore */ }
+}
+
+function currentToken() {
+  try { return sessionStorage.getItem(SESSION_TOKEN_KEY) || ''; } catch (e) { return ''; }
+}
+
+function setToken(token) {
+  try { sessionStorage.setItem(SESSION_TOKEN_KEY, token); } catch (e) { /* ignore */ }
+}
+
+function authHeaders() {
+  const token = currentToken();
+  return token ? { Authorization: 'Bearer ' + token } : {};
 }
 
 function isAdmin() {
@@ -128,18 +145,16 @@ async function fetchJson(url, options = {}) {
   let res;
   try {
     if (method === 'GET') {
-      // Obični GET bez posebnih zaglavlja: preglednik ne šalje dodatni OPTIONS upit (brže).
-      // Ime korisnika ide kao ?u=
-      const user = currentUser();
-      const target = user ? url + (url.includes('?') ? '&' : '?') + 'u=' + encodeURIComponent(user) : url;
-      res = await fetch(target, options);
+      // Javni GET ide bez zaglavlja (brže, bez OPTIONS upita).
+      // Token se šalje samo tamo gdje server mora znati ko pita.
+      const needsUser = /\/(chat|gallery|attendance)(\/|\?|$)/.test(url);
+      res = await fetch(url, needsUser ? { ...options, headers: authHeaders() } : options);
     } else {
       res = await fetch(url, {
         ...options,
         headers: {
           'Content-Type': 'application/json',
-          // encodeURIComponent: imena sa č, ć, š, đ, ž inače ruše fetch
-          'X-Club-User': encodeURIComponent(currentUser()),
+          ...authHeaders(),
           ...(options.headers || {})
         }
       });
@@ -149,6 +164,11 @@ async function fetchJson(url, options = {}) {
   }
   if (!res.ok) {
     const errData = await res.json().catch(() => ({}));
+    // Token nedostaje ili je istekao: vrati na prijavu
+    if (res.status === 401 && errData.auth && currentUser()) {
+      logOut();
+      setAuthHint('Prijava je istekla. Prijavite se ponovo.', true);
+    }
     throw new Error(errData.error || `Greška servera: ${res.status}`);
   }
   return res.json();
@@ -4414,6 +4434,7 @@ document.addEventListener('DOMContentLoaded', () => {
         });
         if (!res.ok || !res.user) throw new Error('Prijava nije uspjela.');
         authForm.reset();
+        setToken(res.token);
         await onLoggedIn(res.user);
       } catch (err) {
         setAuthHint(err.message, true);
@@ -4561,6 +4582,8 @@ document.addEventListener('DOMContentLoaded', () => {
   setAuthMode('login');
 
   // Početno stanje: ako je korisnik već prijavljen u ovom tabu, nastavi; inače traži prijavu
+  // Stara prijava bez tokena ne vrijedi
+  if (currentUser() && !currentToken()) setCurrentUser('');
   const user = currentUser();
   if (user) {
     lockApp(false);
