@@ -483,6 +483,16 @@ def make_token(username):
     return token_serializer.dumps({"u": username})
 
 
+def media_key(kind, item):
+    """Potpis za jednu sliku ili glasovnu poruku: <img> i <audio> ne mogu slati token.
+    Dobiju ga samo prijavljeni, unutar liste koju server vrati."""
+    return hmac.new(SECRET_KEY.encode("utf-8"), f"{kind}:{item}".encode("utf-8"), hashlib.sha256).hexdigest()[:32]
+
+
+def media_allowed(kind, item):
+    return hmac.compare_digest(request.args.get("k", "").encode("utf-8"), media_key(kind, item).encode("ascii"))
+
+
 def request_user():
     """Ime korisnika iz potpisanog tokena. Prazno ako tokena nema, neispravan je ili istekao.
     Imenu koje posalje preglednik se NE vjeruje."""
@@ -1115,6 +1125,7 @@ def chat_json(r):
         reply = {"id": r["reply_to"], "sender": r["r_sender"], "text": r["r_text"] or "", "kind": kind}
     return {
         "id": r["id"],
+        "k": media_key("chat", r["id"]),
         "sender": r["sender"],
         "text": r["text"],
         "ts": r["ts"],
@@ -1430,6 +1441,8 @@ def chat_typing():
 @app.route('/api/chat/<msg_id>/audio', methods=['GET'])
 def chat_audio(msg_id):
     """Voice message as a real audio file (supports Range requests, needed by Safari/iOS)."""
+    if not media_allowed("chat", msg_id):
+        return jsonify({"ok": False, "error": "Not allowed"}), 403
     conn = get_db_connection()
     try:
         row = db_fetchone(conn, "SELECT audio FROM chat_messages WHERE id = %s", (msg_id,))
@@ -1449,6 +1462,8 @@ def chat_audio(msg_id):
 @app.route('/api/chat/<msg_id>/image', methods=['GET'])
 def chat_image(msg_id):
     """Serves a chat image as a real image file so the browser can cache it."""
+    if not media_allowed("chat", msg_id):
+        return jsonify({"ok": False, "error": "Not allowed"}), 403
     conn = get_db_connection()
     try:
         row = db_fetchone(conn, "SELECT image FROM chat_messages WHERE id = %s", (msg_id,))
@@ -1533,6 +1548,45 @@ def save_matches():
         return jsonify({"ok": True, "saved": len(rows)})
     finally:
         conn.close()
+
+
+# ---------------------------------------------------------------------------
+# Termini treninga (čita svako, mijenja samo admin)
+# ---------------------------------------------------------------------------
+@app.route('/api/termini', methods=['GET'])
+def get_termini():
+    conn = get_db_connection()
+    try:
+        row = db_fetchone(conn, "SELECT value FROM club_settings WHERE key = %s", ("termini",))
+    finally:
+        conn.close()
+    # rows = None znači da admin još ništa nije spremio (stranica pokazuje početne termine)
+    return jsonify({"rows": (load_json(row["value"], []) or None) if row else None})
+
+
+@app.route('/api/termini', methods=['POST'])
+def set_termini():
+    denied = admin_required()
+    if denied:
+        return denied
+    data = (request.get_json(silent=True) or {}).get("rows")
+    if not isinstance(data, list) or not 1 <= len(data) <= 14 or not all(isinstance(r, dict) for r in data):
+        return jsonify({"ok": False, "error": "Termini nisu ispravni."}), 400
+    rows = [{k: clean_text(r.get(k), 200) for k in ("day", "seniors", "youth")} for r in data]
+    conn = get_db_connection()
+    try:
+        db_execute(
+            conn,
+            """
+            INSERT INTO club_settings (key, value) VALUES (%s, %s)
+            ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value
+            """,
+            ("termini", json.dumps(rows, ensure_ascii=False))
+        )
+        conn.commit()
+    finally:
+        conn.close()
+    return jsonify({"ok": True, "rows": rows})
 
 
 @app.route('/api/countdown', methods=['GET'])
@@ -1937,6 +1991,9 @@ def delete_standings():
 @app.route('/api/players', methods=['GET'])
 def list_players():
     """Only metadata (no photo data) so the list stays small and fast."""
+    denied = login_required()
+    if denied:
+        return denied
     conn = get_db_connection()
     try:
         rows = db_fetchall(
@@ -1950,6 +2007,7 @@ def list_players():
         return jsonify({
             r["name_key"]: {
                 "name": r["name"],
+                "k": media_key("player", r["name_key"]),
                 "hasPhoto": bool(r["has_photo"]),
                 "updated": r["updated"],
                 "positions": load_json(r["positions"], []),
@@ -1964,6 +2022,8 @@ def list_players():
 @app.route('/api/players/photo', methods=['GET'])
 def get_player_photo():
     key = player_key(request.args.get("name"))
+    if not media_allowed("player", key):
+        return jsonify({"ok": False, "error": "Not allowed"}), 403
     conn = get_db_connection()
     try:
         row = db_fetchone(conn, "SELECT photo FROM club_players WHERE name_key = %s", (key,))

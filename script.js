@@ -6,6 +6,8 @@ const API_BASE = (window.API_ORIGIN || 'https://orkrudarbanovici-1.onrender.com'
 const SESSION_USER_KEY = 'club_session_user';
 const SESSION_TOKEN_KEY = 'club_session_token';
 const REMEMBER_KEY = 'club_remembered_user';
+const GUEST_KEY = 'club_guest';
+const GUEST_BLOCKED = ['chat', 'attendance', 'players', 'player', 'settings'];
 const CLUB_NAME = 'ORK Rudar Banovići';
 const CLUB_BADGE = 'rudar.png';
 
@@ -34,12 +36,26 @@ function currentUser() {
 
 function setCurrentUser(name) {
   try {
+    sessionStorage.removeItem(GUEST_KEY);
     if (name) sessionStorage.setItem(SESSION_USER_KEY, name);
     else {
       sessionStorage.removeItem(SESSION_USER_KEY);
       sessionStorage.removeItem(SESSION_TOKEN_KEY);
     }
   } catch (e) { /* ignore */ }
+}
+
+function isGuest() {
+  try { return sessionStorage.getItem(GUEST_KEY) === '1'; } catch (e) { return false; }
+}
+
+function enterAsGuest() {
+  setCurrentUser('');
+  try { sessionStorage.setItem(GUEST_KEY, '1'); } catch (e) { return setAuthHint('Preglednik ne dozvoljava ulaz kao gost.', true); }
+  myAvatar = '';
+  lockApp(false);
+  applyRoleUi();
+  showView('announcements');
 }
 
 function currentToken() {
@@ -172,7 +188,7 @@ async function fetchJson(url, options = {}) {
     if (method === 'GET') {
       // Javni GET ide bez zaglavlja (brže, bez OPTIONS upita).
       // Token se šalje samo tamo gdje server mora znati ko pita.
-      const needsUser = /\/(chat|gallery|attendance|auth\/me)(\/|\?|$)/.test(url);
+      const needsUser = /\/(chat|gallery|attendance|players|auth\/me)(\/|\?|$)/.test(url);
       res = await fetch(url, needsUser ? { ...options, headers: authHeaders() } : options);
     } else {
       res = await fetch(url, {
@@ -330,6 +346,9 @@ function applyRoleUi() {
   show('galleryAdminBlock', admin);
   show('matchForm', admin, '');
   show('matchAdminNotice', !admin);
+  // Gost: CSS (body.guest) skriva sve što je samo za članove
+  document.body.classList.toggle('guest', isGuest());
+  if ($('logoutBtn')) $('logoutBtn').textContent = isGuest() ? 'Prijavi se' : 'Odjava';
 }
 
 // Ekran za prijavu: "Nastavi kao" ako je neko zapamćen, inače obrazac
@@ -987,6 +1006,7 @@ function closeMenu() {
 
 function showView(name) {
   if (!VIEWS[name]) name = 'announcements';
+  if (isGuest() && GUEST_BLOCKED.includes(name)) return;
   currentView = name;
   Object.keys(VIEWS).forEach(key => {
     const panel = $(VIEWS[key]);
@@ -998,6 +1018,7 @@ function showView(name) {
   if (name === 'chat') startChatRefresh(); else stopChatRefresh();
   if (name === 'announcements') renderAnnouncements();
   if (name === 'gallery') renderGallery();
+  if (name === 'termini') renderTermini();
   if (name === 'matches') renderMatches();
   if (name === 'matchDetail') renderMatchDetail();
   if (name === 'players') renderPlayersList();
@@ -1005,6 +1026,120 @@ function showView(name) {
   if (name === 'settings') renderSettings();
   if (name === 'attendance') renderAttendance();
   if (name === 'standings') renderStandings();
+}
+
+// ---------------------------------------------------------------------------
+// Termini (mijenja samo admin; tabela u index.html je početno stanje)
+// ---------------------------------------------------------------------------
+const TERMINI_CACHE = 'club_termini';
+let terminiDefaults = null;
+let terminiRows = [];
+
+function terminiFromTable() {
+  return [...document.querySelectorAll('#viewTermini tbody tr')].map(tr => {
+    const [day, seniors, youth] = [...tr.cells].map(td => {
+      const copy = td.cloneNode(true);
+      copy.querySelectorAll('br').forEach(br => br.replaceWith('\n'));
+      return copy.textContent.trim();
+    });
+    return { day, seniors, youth };
+  });
+}
+
+function drawTermini(rows) {
+  const body = document.querySelector('#viewTermini tbody');
+  if (!body) return;
+  terminiRows = rows;
+  body.innerHTML = '';
+  rows.forEach(row => {
+    const tr = h('tr');
+    [['Dan', row.day], ['Stariji', row.seniors], ['Mladi i golmani', row.youth]].forEach(([label, value]) => {
+      const td = h('td', 'term-cell', value || '—');
+      td.dataset.label = label;
+      tr.appendChild(td);
+    });
+    body.appendChild(tr);
+  });
+}
+
+async function renderTermini() {
+  const card = document.querySelector('#viewTermini .term-card');
+  if (!card) return;
+  if (!terminiDefaults) terminiDefaults = terminiFromTable();
+  if ($('terminiAdmin')) $('terminiAdmin').remove();
+
+  // odmah pokaži zadnje poznate termine, pa osvježi sa servera
+  let cached = null;
+  try { cached = JSON.parse(localStorage.getItem(TERMINI_CACHE)); } catch (e) { /* ignore */ }
+  drawTermini(Array.isArray(cached) ? cached : terminiDefaults);
+  let loaded = false;
+  try {
+    const res = await fetchJson(API_BASE + '/termini');
+    drawTermini(res.rows || terminiDefaults);
+    try { localStorage.setItem(TERMINI_CACHE, JSON.stringify(terminiRows)); } catch (e) { /* ignore */ }
+    loaded = true;
+  } catch (e) {
+    console.warn('Termini nisu učitani:', e.message);
+  }
+  // uređivanje samo sa svježim podacima, da se ne prepišu novije izmjene
+  if (loaded && isAdmin() && !$('terminiAdmin')) card.appendChild(buildTerminiAdmin());
+}
+
+function buildTerminiAdmin() {
+  const wrap = h('div', 'term-admin');
+  wrap.id = 'terminiAdmin';
+  const openBtn = h('button', 'btn', 'Uredi termine');
+  openBtn.type = 'button';
+  wrap.appendChild(openBtn);
+
+  openBtn.addEventListener('click', () => {
+    openBtn.hidden = true;
+    const form = h('form', 'term-form');
+    const inputs = terminiRows.map(row => {
+      const group = h('fieldset');
+      group.appendChild(h('legend', '', row.day));
+      const field = (label, value) => {
+        const box = h('label', '', label);
+        const input = h('textarea');
+        input.rows = 2;
+        input.maxLength = 200;
+        input.value = value === '—' ? '' : value;
+        box.appendChild(input);
+        group.appendChild(box);
+        return input;
+      };
+      const seniors = field('Stariji', row.seniors);
+      const youth = field('Mladi i golmani', row.youth);
+      form.appendChild(group);
+      return { day: row.day, seniors, youth };
+    });
+
+    const status = h('p', 'muted');
+    const save = h('button', 'btn', 'Spremi termine');
+    save.type = 'submit';
+    const cancel = h('button', 'btn secondary', 'Odustani');
+    cancel.type = 'button';
+    cancel.addEventListener('click', () => { form.remove(); openBtn.hidden = false; });
+    const buttons = h('div', 'form-row');
+    buttons.append(save, cancel);
+    form.append(buttons, status);
+
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      save.disabled = true;
+      status.textContent = 'Spremanje...';
+      try {
+        const rows = inputs.map(i => ({ day: i.day, seniors: i.seniors.value.trim(), youth: i.youth.value.trim() }));
+        await fetchJson(API_BASE + '/termini', { method: 'POST', body: JSON.stringify({ rows }) });
+        await renderTermini();
+      } catch (err) {
+        status.textContent = 'Termini nisu spremljeni: ' + err.message;
+        save.disabled = false;
+      }
+    });
+    wrap.appendChild(form);
+  });
+  return wrap;
 }
 
 // ---------------------------------------------------------------------------
@@ -1937,14 +2072,14 @@ function appendChatMessage(msg, opts = {}) {
 
   if (msg.text) body.appendChild(h('div', 'msg', msg.text));
 
-  const audioSrc = opts.localAudio || (msg.hasAudio ? API_BASE + '/chat/' + encodeURIComponent(msg.id) + '/audio' : '');
+  const audioSrc = opts.localAudio || (msg.hasAudio ? API_BASE + '/chat/' + encodeURIComponent(msg.id) + '/audio?k=' + msg.k : '');
   if (audioSrc) {
     const bubble = h('div', 'msg voice-msg');
     bubble.appendChild(buildVoicePlayer(audioSrc, msg.audioMs));
     body.appendChild(bubble);
   }
 
-  const src = opts.localImage || (msg.hasImage ? API_BASE + '/chat/' + encodeURIComponent(msg.id) + '/image' : '');
+  const src = opts.localImage || (msg.hasImage ? API_BASE + '/chat/' + encodeURIComponent(msg.id) + '/image?k=' + msg.k : '');
   if (src) {
     const img = document.createElement('img');
     img.className = 'chat-message-image';
@@ -4246,7 +4381,7 @@ function buildPlayerAvatar(name, metaEntry) {
   if (metaEntry && metaEntry.hasPhoto) {
     const img = document.createElement('img');
     img.alt = name;
-    img.src = API_BASE + '/players/photo?name=' + encodeURIComponent(name) + '&v=' + (metaEntry.updated || 0);
+    img.src = API_BASE + '/players/photo?name=' + encodeURIComponent(name) + '&v=' + (metaEntry.updated || 0) + '&k=' + metaEntry.k;
     img.addEventListener('error', () => {
       wrap.innerHTML = '';
       wrap.appendChild(anonymousAvatar());
@@ -4489,6 +4624,7 @@ document.addEventListener('DOMContentLoaded', () => {
   if ($('loginTabBtn')) $('loginTabBtn').addEventListener('click', () => setAuthMode('login'));
   if ($('signupTabBtn')) $('signupTabBtn').addEventListener('click', () => setAuthMode('signup'));
 
+  if ($('guestBtn')) $('guestBtn').addEventListener('click', enterAsGuest);
   if ($('continueBtn')) $('continueBtn').addEventListener('click', continueAsRemembered);
   if ($('otherAccountBtn')) $('otherAccountBtn').addEventListener('click', () => showAuthForm(''));
   if ($('forgetBtn')) $('forgetBtn').addEventListener('click', () => { forgetUser(); showAuthStart(); });
@@ -4651,9 +4787,9 @@ document.addEventListener('DOMContentLoaded', () => {
   if (brand) {
     brand.setAttribute('role', 'button');
     brand.tabIndex = 0;
-    brand.addEventListener('click', () => { if (currentUser()) showView('announcements'); });
+    brand.addEventListener('click', () => { if (currentUser() || isGuest()) showView('announcements'); });
     brand.addEventListener('keydown', (e) => {
-      if ((e.key === 'Enter' || e.key === ' ') && currentUser()) { e.preventDefault(); showView('announcements'); }
+      if ((e.key === 'Enter' || e.key === ' ') && (currentUser() || isGuest())) { e.preventDefault(); showView('announcements'); }
     });
   }
 
@@ -4675,6 +4811,8 @@ document.addEventListener('DOMContentLoaded', () => {
     applyRoleUi();
     fetchAvatar(user).then(src => { myAvatar = src; updateHeaderAvatar(); });
     showView('announcements');
+  } else if (isGuest()) {
+    enterAsGuest();
   } else {
     applyRoleUi();
     updateHeaderAvatar();
