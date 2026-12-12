@@ -5,6 +5,7 @@
 const API_BASE = (window.API_ORIGIN || 'https://orkrudarbanovici-1.onrender.com') + '/api';
 const SESSION_USER_KEY = 'club_session_user';
 const SESSION_TOKEN_KEY = 'club_session_token';
+const REMEMBER_KEY = 'club_remembered_user';
 const CLUB_NAME = 'ORK Rudar Banovići';
 const CLUB_BADGE = 'rudar.png';
 
@@ -52,6 +53,30 @@ function setToken(token) {
 function authHeaders() {
   const token = currentToken();
   return token ? { Authorization: 'Bearer ' + token } : {};
+}
+
+// Zapamćen korisnik za "Nastavi kao" (ostaje i nakon zatvaranja i odjave)
+function rememberedUser() {
+  try {
+    const r = JSON.parse(localStorage.getItem(REMEMBER_KEY));
+    return r && r.username ? r : null;
+  } catch (e) { return null; }
+}
+
+function rememberUser(user) {
+  const admin = user.username.toLowerCase() === 'admin';
+  try {
+    localStorage.setItem(REMEMBER_KEY, JSON.stringify({
+      username: user.username,
+      // admin se ne pamti bez lozinke
+      token: admin ? '' : currentToken(),
+      avatar: user.hasAvatar ? avatarUrl(user.username, user.avatarV) : ''
+    }));
+  } catch (e) { /* ignore */ }
+}
+
+function forgetUser() {
+  try { localStorage.removeItem(REMEMBER_KEY); } catch (e) { /* ignore */ }
 }
 
 function isAdmin() {
@@ -147,7 +172,7 @@ async function fetchJson(url, options = {}) {
     if (method === 'GET') {
       // Javni GET ide bez zaglavlja (brže, bez OPTIONS upita).
       // Token se šalje samo tamo gdje server mora znati ko pita.
-      const needsUser = /\/(chat|gallery|attendance)(\/|\?|$)/.test(url);
+      const needsUser = /\/(chat|gallery|attendance|auth\/me)(\/|\?|$)/.test(url);
       res = await fetch(url, needsUser ? { ...options, headers: authHeaders() } : options);
     } else {
       res = await fetch(url, {
@@ -166,10 +191,13 @@ async function fetchJson(url, options = {}) {
     const errData = await res.json().catch(() => ({}));
     // Token nedostaje ili je istekao: vrati na prijavu
     if (res.status === 401 && errData.auth && currentUser()) {
+      forgetUser();
       logOut();
       setAuthHint('Prijava je istekla. Prijavite se ponovo.', true);
     }
-    throw new Error(errData.error || `Greška servera: ${res.status}`);
+    const error = new Error(errData.error || `Greška servera: ${res.status}`);
+    error.auth = !!errData.auth;
+    throw error;
   }
   return res.json();
 }
@@ -259,6 +287,9 @@ async function saveAvatar(dataUrl) {
     body: JSON.stringify({ avatar: dataUrl })
   });
   myAvatar = dataUrl ? avatarUrl(user, res.v) : '';
+  if (rememberedUser() && rememberedUser().username === user) {
+    rememberUser({ username: user, hasAvatar: !!dataUrl, avatarV: res.v });
+  }
   avatarCache[user.toLowerCase()] = myAvatar;
   updateHeaderAvatar();
 }
@@ -301,8 +332,57 @@ function applyRoleUi() {
   show('matchAdminNotice', !admin);
 }
 
+// Ekran za prijavu: "Nastavi kao" ako je neko zapamćen, inače obrazac
+function showAuthStart() {
+  const saved = rememberedUser();
+  setAuthMode('login');
+  if ($('continueBox')) $('continueBox').hidden = !saved;
+  if ($('authBox')) $('authBox').hidden = !!saved;
+  if (!saved) return;
+  paintAvatar($('continueAvatar'), saved.username, saved.avatar);
+  $('continueBtn').textContent = 'Nastavi kao ' + saved.username;
+  setAuthHint('', false);
+}
+
+function showAuthForm(username) {
+  $('continueBox').hidden = true;
+  $('authBox').hidden = false;
+  setAuthMode('login');
+  $('authName').value = username || '';
+  $(username ? 'authPass' : 'authName').focus();
+}
+
+async function continueAsRemembered() {
+  const saved = rememberedUser();
+  if (!saved) return showAuthStart();
+  if (!saved.token) return showAuthForm(saved.username); // admin: treba lozinka
+
+  const btn = $('continueBtn');
+  btn.disabled = true;
+  showLoader(true, 'Povezivanje sa serverom...');
+  try {
+    setToken(saved.token);
+    const res = await fetchJson(API_BASE + '/auth/me');
+    setToken(res.token);
+    await onLoggedIn(res.user);
+  } catch (err) {
+    setCurrentUser('');
+    if (err.auth) {
+      forgetUser();
+      showAuthForm(saved.username);
+      setAuthHint('Prijava je istekla. Upišite lozinku.', true);
+    } else {
+      setAuthHint(err.message, true);
+    }
+  } finally {
+    btn.disabled = false;
+    showLoader(false);
+  }
+}
+
 async function onLoggedIn(user) {
   setCurrentUser(user.username);
+  rememberUser(user);
   myAvatar = user.hasAvatar ? avatarUrl(user.username, user.avatarV) : '';
   avatarCache[user.username.toLowerCase()] = myAvatar;
   lockApp(false);
@@ -878,7 +958,7 @@ function logOut() {
   updateHeaderAvatar();
   applyRoleUi();
   lockApp(true);
-  setAuthMode('login');
+  showAuthStart();
 }
 
 // ---------------------------------------------------------------------------
@@ -4409,6 +4489,10 @@ document.addEventListener('DOMContentLoaded', () => {
   if ($('loginTabBtn')) $('loginTabBtn').addEventListener('click', () => setAuthMode('login'));
   if ($('signupTabBtn')) $('signupTabBtn').addEventListener('click', () => setAuthMode('signup'));
 
+  if ($('continueBtn')) $('continueBtn').addEventListener('click', continueAsRemembered);
+  if ($('otherAccountBtn')) $('otherAccountBtn').addEventListener('click', () => showAuthForm(''));
+  if ($('forgetBtn')) $('forgetBtn').addEventListener('click', () => { forgetUser(); showAuthStart(); });
+
   const authForm = $('authForm');
   if (authForm) {
     authForm.addEventListener('submit', async (e) => {
@@ -4595,5 +4679,6 @@ document.addEventListener('DOMContentLoaded', () => {
     applyRoleUi();
     updateHeaderAvatar();
     lockApp(true);
+    showAuthStart();
   }
 });

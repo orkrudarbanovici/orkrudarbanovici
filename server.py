@@ -788,6 +788,40 @@ def login():
         conn.close()
 
 
+@app.route('/api/auth/me', methods=['GET'])
+def auth_me():
+    """Za "Nastavi kao": provjeri sacuvani token i vrati novi (vrijedi jos 90 dana)."""
+    denied = login_required()
+    if denied:
+        return denied
+    conn = get_db_connection()
+    try:
+        user = db_fetchone(
+            conn,
+            """
+            SELECT username, role,
+                   (profile_image IS NOT NULL AND profile_image <> '') AS has_avatar,
+                   COALESCE(avatar_v, 0) AS avatar_v
+            FROM users WHERE LOWER(username) = LOWER(%s)
+            """,
+            (request_user(),)
+        )
+    finally:
+        conn.close()
+    if not user:
+        return jsonify({"ok": False, "auth": True, "error": "Račun više ne postoji."}), 401
+    return jsonify({
+        "ok": True,
+        "token": make_token(user["username"]),
+        "user": {
+            "username": user["username"],
+            "role": user["role"],
+            "hasAvatar": bool(user["has_avatar"]),
+            "avatarV": user["avatar_v"]
+        }
+    })
+
+
 @app.route('/api/auth/register', methods=['POST'])
 def register():
     data = request.get_json(silent=True) or {}
