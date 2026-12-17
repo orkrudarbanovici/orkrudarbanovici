@@ -4677,6 +4677,9 @@ document.addEventListener('DOMContentLoaded', () => {
     document.addEventListener('click', (e) => {
       if (!menuList.contains(e.target) && e.target !== menuBtn) closeMenu();
     });
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && menuList.classList.contains('show')) { closeMenu(); menuBtn.focus(); }
+    });
   }
   const nav = { announcementsBtn: 'announcements', chatBtn: 'chat', galleryBtn: 'gallery', terminiBtn: 'termini', matchesBtn: 'matches', playersBtn: 'players', settingsBtn: 'settings', attendanceBtn: 'attendance' };
   Object.keys(nav).forEach(id => {
