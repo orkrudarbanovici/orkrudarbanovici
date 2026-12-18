@@ -2819,6 +2819,41 @@ function buildCountdownAdmin(upcoming, setting, shown) {
   return panel;
 }
 
+function fillTournamentList(items) {
+  const list = $('tournamentList');
+  if (!list) return;
+  const names = [...new Set((items || []).map(m => m.tournament).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'bs'));
+  list.innerHTML = '';
+  names.forEach(n => { const o = document.createElement('option'); o.value = n; list.appendChild(o); });
+}
+
+function matchCountLabel(n) {
+  const last = n % 10, last2 = n % 100;
+  const word = (last === 1 && last2 !== 11) ? 'utakmica' : (last >= 2 && last <= 4 && (last2 < 12 || last2 > 14)) ? 'utakmice' : 'utakmica';
+  return n + ' ' + word;
+}
+
+// Blok turnira: naslov + sve utakmice tog turnira (odigrane s rezultatom, neodigrane s terminom)
+function buildTournamentGroup(g, teams) {
+  const sorted = g.matches.slice().sort((a, b) => new Date(a.datetime) - new Date(b.datetime));
+  const wrap = h('div', 'tournament-group');
+  const head = h('div', 'tournament-head');
+  head.appendChild(h('div', 'tournament-title', '🏆 ' + g.name));
+  const d1 = formatDate(sorted[0].datetime);
+  const d2 = formatDate(sorted[sorted.length - 1].datetime);
+  const playedCount = sorted.filter(m => m.played).length;
+  const sub = [d1 === d2 ? d1 : d1 + ' – ' + d2];
+  if (g.generation) sub.push(g.generation);
+  sub.push(matchCountLabel(sorted.length));
+  if (playedCount && playedCount < sorted.length) sub.push('odigrano ' + playedCount + '/' + sorted.length);
+  head.appendChild(h('div', 'tournament-sub', sub.join(' • ')));
+  wrap.appendChild(head);
+  const list = h('div', 'tournament-body');
+  sorted.forEach(m => list.appendChild(buildMatchItem(m, teams)));
+  wrap.appendChild(list);
+  return wrap;
+}
+
 async function renderMatches() {
   const upcomingList = $('upcomingList');
   const resultsList = $('resultsList');
@@ -2849,11 +2884,36 @@ async function renderMatches() {
     .filter(m => m.played && m.generation === activeGeneration)
     .sort((a, b) => new Date(b.datetime) - new Date(a.datetime));
 
-  upcoming.forEach(m => upcomingList.appendChild(buildMatchItem(m, teams)));
-  results.forEach(m => resultsList.appendChild(buildMatchItem(m, teams)));
+  fillTournamentList(items);
 
-  if (!upcoming.length) upcomingList.appendChild(h('div', 'match-meta', 'Nema predstojećih utakmica.'));
-  if (!results.length) resultsList.appendChild(h('div', 'match-meta', 'Još nema rezultata za ovu generaciju.'));
+  // Turniri: sve utakmice jednog turnira (po generaciji) idu zajedno pod naslov turnira.
+  // Turnir u toku (ima neodigranih utakmica) je u "Predstojeće", završen turnir u "Rezultati".
+  const groups = new Map();
+  items.filter(m => m.tournament).forEach(m => {
+    const key = m.tournament + '||' + (m.generation || '');
+    if (!groups.has(key)) groups.set(key, { name: m.tournament, generation: m.generation || '', matches: [] });
+    groups.get(key).matches.push(m);
+  });
+  const ts = (m) => new Date(m.datetime).getTime() || 0;
+  const upEntries = upcoming.filter(m => !m.tournament).map(m => ({ t: ts(m), node: buildMatchItem(m, teams) }));
+  const resEntries = results.filter(m => !m.tournament).map(m => ({ t: ts(m), node: buildMatchItem(m, teams) }));
+  groups.forEach(g => {
+    const done = g.matches.every(m => m.played);
+    if (!done) {
+      const next = g.matches.filter(m => !m.played).map(ts);
+      upEntries.push({ t: Math.min(...next), node: buildTournamentGroup(g, teams) });
+    } else if (g.generation === activeGeneration) {
+      resEntries.push({ t: Math.max(...g.matches.map(ts)), node: buildTournamentGroup(g, teams) });
+    }
+  });
+  upEntries.sort((a, b) => a.t - b.t).forEach(e => upcomingList.appendChild(e.node));
+  resEntries.sort((a, b) => b.t - a.t).forEach(e => resultsList.appendChild(e.node));
+
+  const upCount = upEntries.length;
+  const resCount = resEntries.length;
+
+  if (!upCount) upcomingList.appendChild(h('div', 'match-meta', 'Nema predstojećih utakmica.'));
+  if (!resCount) resultsList.appendChild(h('div', 'match-meta', 'Još nema rezultata za ovu generaciju.'));
 }
 
 function initMatches() {
@@ -2908,6 +2968,7 @@ function initMatches() {
       location: $('location').value,
       competition: $('competition').value.trim(),
       generation: $('generation').value,
+      tournament: $('tournament') ? $('tournament').value.trim() : '',
       friendly: !!($('friendlyMatch') && $('friendlyMatch').checked),
       played: false
     };
@@ -3025,6 +3086,7 @@ function buildMatchHero(m, teams) {
   [m.generation, m.competition, `${formatDate(m.datetime)} · ${formatTime(m.datetime)}`]
     .filter(Boolean)
     .forEach(t => tags.appendChild(h('span', 'md-tag', t)));
+  if (m.tournament) tags.appendChild(h('span', 'md-tag tourn', '🏆 ' + m.tournament));
   hero.appendChild(tags);
 
   const timeoutsOf = (key) => Number(key === 'club' ? d.timeoutsClub : d.timeoutsOpp) || 0;
@@ -3057,7 +3119,8 @@ function buildMatchInfo(m) {
     ['Vrijeme', formatTime(m.datetime)],
     ['Takmičenje', m.competition || '—'],
     ['Uzrast', m.generation || '—']
-  ].concat(m.friendly ? [['Vrsta', 'Prijateljska (bez statistike)']] : []).forEach(([label, value]) => {
+  ].concat(m.tournament ? [['Turnir', m.tournament]] : [])
+    .concat(m.friendly ? [['Vrsta', 'Prijateljska (bez statistike)']] : []).forEach(([label, value]) => {
     const cell = document.createElement('div');
     cell.appendChild(h('label', '', label));
     cell.appendChild(h('strong', '', value));
@@ -3379,6 +3442,13 @@ function buildDetailsEditor(m, teams, allMatches, playersMeta) {
   friendlyLabel.append(friendlyCb, document.createTextNode('Prijateljska utakmica'));
   friendlyBox.appendChild(friendlyLabel);
 
+  // --- Turnir ---
+  const tournBox = section('Turnir', 'Ako je utakmica dio turnira, upiši naziv (isti naziv na svim utakmicama turnira). Golovi sa turnira se ne računaju u ukupnu statistiku igrača, ali se vide na njihovom profilu.');
+  fillTournamentList(allMatches);
+  const tournInput = inputEl('', 'text', m.tournament || '', 'npr. Memorijalni turnir Tuzla 2026', { list: 'tournamentList', maxlength: '80', autocomplete: 'off' });
+  tournInput.style.width = '100%';
+  tournBox.appendChild(tournInput);
+
   // --- Poluvrijeme ---
   const halfBox = section('Golovi u 1. poluvremenu');
   const halfRow = h('div', 'md-row');
@@ -3661,7 +3731,7 @@ function buildDetailsEditor(m, teams, allMatches, playersMeta) {
     };
 
     save.disabled = true;
-    const ok = await upsertMatch({ ...m, friendly: friendlyCb.checked, details });
+    const ok = await upsertMatch({ ...m, friendly: friendlyCb.checked, tournament: tournInput.value.trim(), details });
     save.disabled = false;
     if (ok) renderMatchDetail();
   });
@@ -4207,7 +4277,7 @@ function openPlayer(key) {
 }
 
 // Statistika se računa iz podataka utakmica (spisak, strijelci, isključenja). Igrač se prepoznaje po imenu.
-function computePlayerStats(matches, includeFriendly) {
+function computePlayerStats(matches, includeFriendly, includeTournament) {
   const players = new Map();
 
   const touch = (entry, m) => {
@@ -4226,14 +4296,16 @@ function computePlayerStats(matches, includeFriendly) {
     }
     let game = rec.games.get(m.id);
     if (!game) {
-      game = { match: m, goals: 0, susp: 0, red: 0 };
+      game = { match: m, goals: 0, susp: 0, red: 0, tournament: !!m.tournament };
       rec.games.set(m.id, game);
     }
     return game;
   };
 
   // Prijateljske utakmice se ne računaju u statistiku igrača (kao da se nisu ni igrale).
-  (matches || []).filter(m => m.played && m.details && (includeFriendly || !m.friendly)).forEach(m => {
+  // Turnirske utakmice ulaze u games (vidljive na profilu), ali se u ukupne brojeve (utakmice, golovi...)
+  // računaju samo kad je includeTournament = true.
+  (matches || []).filter(m => m.played && m.details && (includeFriendly || !m.friendly || m.tournament)).forEach(m => {
     const d = m.details;
     const clubOnly = (list) => (Array.isArray(list) ? list : []).filter(p => p.side === 'club');
     clubOnly(d.roster).forEach(p => touch(p, m));
@@ -4252,17 +4324,18 @@ function computePlayerStats(matches, includeFriendly) {
 
   return [...players.values()].map(rec => {
     const games = [...rec.games.values()].sort((a, b) => new Date(b.match.datetime) - new Date(a.match.datetime));
-    const goals = games.reduce((n, g) => n + g.goals, 0);
+    const counted = includeTournament ? games : games.filter(g => !g.tournament);
+    const goals = counted.reduce((n, g) => n + g.goals, 0);
     return {
       key: rec.key,
       name: rec.name,
       number: rec.number,
       games,
-      played: games.length,
+      played: counted.length,
       goals,
-      avg: games.length ? goals / games.length : 0,
-      susp: games.reduce((n, g) => n + g.susp, 0),
-      red: games.reduce((n, g) => n + g.red, 0)
+      avg: counted.length ? goals / counted.length : 0,
+      susp: counted.reduce((n, g) => n + g.susp, 0),
+      red: counted.reduce((n, g) => n + g.red, 0)
     };
   });
 }
@@ -4577,7 +4650,7 @@ async function renderPlayerPage() {
   // Po generacijama: prvo najmlađa generacija, pa starije; utakmice bez generacije na kraju
   const order = [...PLAYER_GENERATIONS].reverse();
   const groups = new Map();
-  pl.games.forEach(game => {
+  pl.games.filter(game => !game.tournament).forEach(game => {
     const gen = game.match.generation || '';
     if (!groups.has(gen)) groups.set(gen, []);
     groups.get(gen).push(game);
@@ -4611,6 +4684,42 @@ async function renderPlayerPage() {
     cardBody.appendChild(genStats);
 
     games.forEach(game => cardBody.appendChild(buildPlayerMatchRow(game)));
+    body.appendChild(card);
+  });
+
+  // Turniri: posebna kartica po turniru (golovi se ovdje vide, ali se ne računaju u ukupnu statistiku)
+  const tourneys = new Map();
+  pl.games.filter(game => game.tournament).forEach(game => {
+    const key = game.match.tournament + '||' + (game.match.generation || '');
+    if (!tourneys.has(key)) tourneys.set(key, { name: game.match.tournament, gen: game.match.generation || '', games: [] });
+    tourneys.get(key).games.push(game);
+  });
+  const lastTs = (t) => Math.max(...t.games.map(g => new Date(g.match.datetime).getTime() || 0));
+  [...tourneys.values()].sort((a, b) => lastTs(b) - lastTs(a)).forEach(t => {
+    const goals = t.games.reduce((n, g) => n + g.goals, 0);
+    const susp = t.games.reduce((n, g) => n + g.susp, 0);
+    const red = t.games.reduce((n, g) => n + g.red, 0);
+
+    const card = mdCard('TURNIR: ' + t.name.toUpperCase() + (t.gen ? ' • ' + (STANDINGS_LABELS[t.gen] || t.gen) : ''));
+    card.classList.add('tournament');
+    const cardBody = card.querySelector('.md-card-body');
+    cardBody.appendChild(h('div', 'md-hint', 'Golovi sa turnira se ne računaju u ukupnu statistiku igrača.'));
+
+    const tStats = h('div', 'md-info pl-gen-stats');
+    [
+      ['Utakmice', String(t.games.length)],
+      ['Golovi', String(goals)],
+      ['Prosjek golova', formatAvg(t.games.length ? goals / t.games.length : 0)],
+      ['Isključenja', String(susp) + (red ? ` (+${red} crveni)` : '')]
+    ].forEach(([label, value]) => {
+      const cell = document.createElement('div');
+      cell.appendChild(h('label', '', label));
+      cell.appendChild(h('strong', '', value));
+      tStats.appendChild(cell);
+    });
+    cardBody.appendChild(tStats);
+
+    t.games.forEach(game => cardBody.appendChild(buildPlayerMatchRow(game)));
     body.appendChild(card);
   });
   if (isAdmin()) body.appendChild(buildPlayerProfileEditor(pl, metaEntry));

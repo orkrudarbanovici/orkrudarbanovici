@@ -5,7 +5,7 @@
 		<meta name="viewport" content="width=device-width,initial-scale=1" />
 		<title>ORK Rudar Banovići</title>
 		<link rel="icon" type="image/png" href="logo.png" />
-		<link rel="stylesheet" href="style.css?v=21" />
+		<link rel="stylesheet" href="style.css?v=22" />
 		<style>
 			/* Meni podijeljen u grupe s podnaslovima */
 			.menu-list{min-width:200px;max-height:calc(100vh - 84px);max-height:calc(100dvh - 84px);overflow-y:auto;-webkit-overflow-scrolling:touch}
@@ -291,6 +291,9 @@
 									<select id="location"><option value="home">Kući</option><option value="away">Gostujuća</option></select>
 									<label>Takmičenje / napomena</label>
 									<input id="competition" placeholder="npr. liga, prijateljska" />
+									<label>Turnir (opcionalno)</label>
+									<input id="tournament" list="tournamentList" placeholder="npr. Memorijalni turnir Tuzla 2026" maxlength="80" autocomplete="off" />
+									<datalist id="tournamentList"></datalist>
 									<label>Generacija</label>
 									<select id="generation">
 										<option value="2010/11">2010/11</option>
@@ -455,6 +458,6 @@
 			</section>
 		</main>
 
-		<script src="script.js?v=28"></script>
+		<script src="script.js?v=29"></script>
 	</body>
 </html>

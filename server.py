@@ -390,6 +390,9 @@ def init_db():
         """)
         # Postojece utakmice ostaju netaknute; samo se dodaje nova kolona
         db_execute(conn, "ALTER TABLE club_matches ADD COLUMN IF NOT EXISTS details TEXT")
+        # Turnir (naziv turnira kojem utakmica pripada) i prijateljska utakmica
+        db_execute(conn, "ALTER TABLE club_matches ADD COLUMN IF NOT EXISTS tournament TEXT")
+        db_execute(conn, "ALTER TABLE club_matches ADD COLUMN IF NOT EXISTS friendly BOOLEAN NOT NULL DEFAULT FALSE")
         db_execute(conn, """
             CREATE TABLE IF NOT EXISTS club_teams (
                 name TEXT PRIMARY KEY,
@@ -638,6 +641,7 @@ def normalize_match(item):
     generation = str(item.get("generation") or "").strip() or None
     details = clean_details(item.get("details")) if "details" in item else None
     details_json = json.dumps(details, ensure_ascii=False) if details is not None else None
+    tournament = clean_text(item.get("tournament"), 80) or None
     return (
         match_id,
         opponent,
@@ -649,13 +653,16 @@ def normalize_match(item):
         to_int_or_none(item.get("homeScore")),
         to_int_or_none(item.get("awayScore")),
         details_json,
+        tournament,
+        bool(item.get("friendly")),
     )
 
 
 UPSERT_MATCH_SQL = """
     INSERT INTO club_matches
-        (id, opponent, datetime, location, competition, generation, played, home_score, away_score, details)
-    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+        (id, opponent, datetime, location, competition, generation, played, home_score, away_score, details,
+         tournament, friendly)
+    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
     ON CONFLICT (id) DO UPDATE SET
         opponent = EXCLUDED.opponent,
         datetime = EXCLUDED.datetime,
@@ -665,7 +672,9 @@ UPSERT_MATCH_SQL = """
         played = EXCLUDED.played,
         home_score = EXCLUDED.home_score,
         away_score = EXCLUDED.away_score,
-        details = COALESCE(EXCLUDED.details, club_matches.details)
+        details = COALESCE(EXCLUDED.details, club_matches.details),
+        tournament = EXCLUDED.tournament,
+        friendly = EXCLUDED.friendly
 """
 
 
@@ -1494,7 +1503,7 @@ def get_matches():
             conn,
             """
             SELECT id, opponent, datetime, location, competition, generation,
-                   played, home_score, away_score, details
+                   played, home_score, away_score, details, tournament, friendly
             FROM club_matches
             ORDER BY datetime ASC
             """
@@ -1518,6 +1527,8 @@ def get_matches():
                 "homeScore": r["home_score"],
                 "awayScore": r["away_score"],
                 "details": parse_details(r["details"]),
+                "tournament": r["tournament"] or "",
+                "friendly": bool(r["friendly"]),
             }
             for r in rows
         ])

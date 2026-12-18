@@ -927,3 +927,13 @@ main,.app-header{transition:filter .35s ease}
 	*,*::before,*::after{animation-duration:.01ms !important;animation-iteration-count:1 !important;transition-duration:.01ms !important;transition-delay:0s !important}
 	.mini-spinner,.global-spinner{animation-duration:.9s !important;animation-iteration-count:infinite !important}
 }
+
+/* Turniri u Matches tabu */
+.tournament-group{border:1px solid rgba(250,204,21,0.28);border-radius:14px;margin-bottom:12px;overflow:hidden;background:rgba(250,204,21,0.04)}
+.tournament-head{padding:12px 14px;background:linear-gradient(90deg,rgba(250,204,21,0.18),transparent)}
+.tournament-title{font-size:16px;font-weight:800;color:#fde68a}
+.tournament-sub{font-size:12px;color:var(--muted);margin-top:3px}
+.tournament-body{padding:10px 10px 2px}
+.tournament-body .match-item{margin-bottom:8px}
+.md-card.tournament .md-card-title{color:#fde68a;background:linear-gradient(90deg,rgba(250,204,21,0.18),transparent)}
+.md-tag.tourn{background:rgba(250,204,21,0.16);color:#fde68a}
