@@ -2834,7 +2834,7 @@ function matchCountLabel(n) {
 }
 
 // Blok turnira: naslov + sve utakmice tog turnira (odigrane s rezultatom, neodigrane s terminom)
-function buildTournamentGroup(g, teams) {
+function buildTournamentGroup(g, teams, totalCount) {
   const sorted = g.matches.slice().sort((a, b) => new Date(a.datetime) - new Date(b.datetime));
   const wrap = h('div', 'tournament-group');
   const head = h('div', 'tournament-head');
@@ -2845,7 +2845,8 @@ function buildTournamentGroup(g, teams) {
   const sub = [d1 === d2 ? d1 : d1 + ' – ' + d2];
   if (g.generation) sub.push(g.generation);
   sub.push(matchCountLabel(sorted.length));
-  if (playedCount && playedCount < sorted.length) sub.push('odigrano ' + playedCount + '/' + sorted.length);
+  const total = totalCount || sorted.length;
+  if (playedCount && playedCount < total) sub.push('odigrano ' + playedCount + '/' + total);
   head.appendChild(h('div', 'tournament-sub', sub.join(' • ')));
   wrap.appendChild(head);
   const list = h('div', 'tournament-body');
@@ -2898,12 +2899,16 @@ async function renderMatches() {
   const upEntries = upcoming.filter(m => !m.tournament).map(m => ({ t: ts(m), node: buildMatchItem(m, teams) }));
   const resEntries = results.filter(m => !m.tournament).map(m => ({ t: ts(m), node: buildMatchItem(m, teams) }));
   groups.forEach(g => {
-    const done = g.matches.every(m => m.played);
-    if (!done) {
-      const next = g.matches.filter(m => !m.played).map(ts);
-      upEntries.push({ t: Math.min(...next), node: buildTournamentGroup(g, teams) });
-    } else if (g.generation === activeGeneration) {
-      resEntries.push({ t: Math.max(...g.matches.map(ts)), node: buildTournamentGroup(g, teams) });
+    // Predstojeće: turnir sa svim utakmicama dok god ima neodigranih
+    const next = g.matches.filter(m => !m.played).map(ts);
+    if (next.length) upEntries.push({ t: Math.min(...next), node: buildTournamentGroup(g, teams) });
+    // Rezultati: odigrane utakmice turnira (za odabranu generaciju) pod naslovom turnira
+    const playedMatches = g.matches.filter(m => m.played);
+    if (playedMatches.length && g.generation === activeGeneration) {
+      resEntries.push({
+        t: Math.max(...playedMatches.map(ts)),
+        node: buildTournamentGroup({ ...g, matches: playedMatches }, teams, g.matches.length)
+      });
     }
   });
   upEntries.sort((a, b) => a.t - b.t).forEach(e => upcomingList.appendChild(e.node));
