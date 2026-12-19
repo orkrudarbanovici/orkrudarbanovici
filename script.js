@@ -908,6 +908,14 @@ function renderSettings() {
   else if (Notification.permission === 'denied') text = 'Dozvola u pregledniku: blokirano. Dozvolite je preko ikone katanca kraj adrese (Notifikacije > Dozvoli).';
   else text = 'Notifikacije još nisu uključene na ovom uređaju.';
   el.textContent = text;
+
+  // Dijagnostika navigacije (privremeno)
+  let dbg = $('navDebug');
+  if (!dbg) { dbg = h('p', 'muted'); dbg.id = 'navDebug'; el.parentNode.appendChild(dbg); }
+  const standalone = (window.matchMedia && matchMedia('(display-mode: standalone)').matches) || navigator.standalone === true;
+  dbg.textContent = 'Dijagnostika: skripta v30 | PWA: ' + (standalone ? 'da' : 'ne') +
+    ' | historija: ' + history.length + ' | hash: ' + (location.hash || '(prazan)') +
+    ' | dubina: ' + (window.__navDepth || 0);
 }
 
 // Isključi notifikacije na ovom uređaju (dozvola u pregledniku ostaje, pa se kasnije ponovo uključuju jednim klikom)
