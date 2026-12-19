@@ -55,7 +55,7 @@ function enterAsGuest() {
   myAvatar = '';
   lockApp(false);
   applyRoleUi();
-  showView('announcements');
+  showView('announcements', { replace: true });
 }
 
 function currentToken() {
@@ -407,7 +407,7 @@ async function onLoggedIn(user) {
   lockApp(false);
   updateHeaderAvatar();
   applyRoleUi();
-  showView('announcements');
+  showView('announcements', { replace: true });
 }
 
 // Poruka na ekranu (alert() Chrome na telefonu zna tiho blokirati, pa se status prikazuje u stranici)
@@ -1004,7 +1004,47 @@ function closeMenu() {
   if (btn) btn.setAttribute('aria-expanded', 'false');
 }
 
-function showView(name) {
+// ---------------------------------------------------------------------------
+// Pod-linkovi (hash rute) i dugme "nazad" u pregledniku
+// ---------------------------------------------------------------------------
+const ROUTE_SLUGS = {
+  announcements: 'obavijesti', chat: 'chat', gallery: 'galerija', termini: 'termini',
+  matches: 'utakmice', matchDetail: 'utakmica', players: 'igraci', player: 'igrac',
+  settings: 'postavke', attendance: 'prisustvo', standings: 'tabela'
+};
+
+function routeFor(name) {
+  let hash = '#' + (ROUTE_SLUGS[name] || 'obavijesti');
+  if (name === 'matchDetail' && currentMatchId != null) hash += '/' + encodeURIComponent(currentMatchId);
+  if (name === 'player' && currentPlayerKey) hash += '/' + encodeURIComponent(currentPlayerKey);
+  return hash;
+}
+
+function parseRoute(hash) {
+  const parts = String(hash || '').replace(/^#\/?/, '').split('/');
+  const name = Object.keys(ROUTE_SLUGS).find(k => ROUTE_SLUGS[k] === parts[0]);
+  if (!name) return null;
+  let param = null;
+  if (parts[1]) { try { param = decodeURIComponent(parts[1]); } catch (e) { param = parts[1]; } }
+  return { name, param };
+}
+
+// opts.fromHistory: poziv iz "nazad/naprijed"; opts.replace: zamijeni trenutni zapis umjesto novog
+function showView(name, opts) {
+  opts = opts || {};
+  if (!VIEWS[name]) name = 'announcements';
+  if (isGuest() && GUEST_BLOCKED.includes(name)) return;
+  const hash = routeFor(name);
+  if (!opts.fromHistory) {
+    try {
+      if (opts.replace || location.hash === hash) history.replaceState({ view: name }, '', hash);
+      else { history.pushState({ view: name }, '', hash); window.__navDepth = (window.__navDepth || 0) + 1; }
+    } catch (e) { /* ignore */ }
+  }
+  renderViewPanel(name);
+}
+
+function renderViewPanel(name) {
   if (!VIEWS[name]) name = 'announcements';
   if (isGuest() && GUEST_BLOCKED.includes(name)) return;
   currentView = name;
@@ -1026,6 +1066,29 @@ function showView(name) {
   if (name === 'settings') renderSettings();
   if (name === 'attendance') renderAttendance();
   if (name === 'standings') renderStandings();
+}
+
+
+// Dugme "Nazad" u aplikaciji: ako postoji prethodni prikaz u historiji, vrati se na njega
+function backTo(fallbackView) {
+  if (history.state && history.state.view && history.length > 1 && window.__navDepth > 0) history.back();
+  else showView(fallbackView);
+}
+
+// Otvori prikaz prema trenutnom hashu (pri učitavanju ili kad se pritisne nazad/naprijed)
+function openRouteFromHash(replace) {
+  const route = parseRoute(location.hash);
+  if (!route) return showView('announcements', { replace: true });
+  if (route.name === 'matchDetail') {
+    if (route.param == null) return showView('matches', { replace: true });
+    currentMatchId = route.param; currentMatchTab = 'details';
+  }
+  if (route.name === 'player') {
+    if (route.param == null) return showView('players', { replace: true });
+    currentPlayerKey = route.param;
+  }
+  if (replace) showView(route.name, { replace: true });
+  else { showView(route.name, { fromHistory: true }); window.scrollTo(0, 0); }
 }
 
 // ---------------------------------------------------------------------------
@@ -4221,7 +4284,7 @@ async function renderMatchDetail() {
     return;
   }
 
-  const m = items.find(x => x.id === currentMatchId);
+  const m = items.find(x => String(x.id) === String(currentMatchId));
   body.innerHTML = '';
   if (!m) {
     body.appendChild(h('div', 'md-note', 'Utakmica nije pronađena (možda je obrisana).'));
@@ -4911,8 +4974,13 @@ document.addEventListener('DOMContentLoaded', () => {
   }
 
   // Povratak sa detalja utakmice
-  if ($('matchDetailBack')) $('matchDetailBack').addEventListener('click', () => showView('matches'));
-  if ($('playerBack')) $('playerBack').addEventListener('click', () => showView('players'));
+  if ($('matchDetailBack')) $('matchDetailBack').addEventListener('click', () => backTo('matches'));
+  if ($('playerBack')) $('playerBack').addEventListener('click', () => backTo('players'));
+
+  window.addEventListener('popstate', () => {
+    window.__navDepth = Math.max(0, (window.__navDepth || 0) - 1);
+    if (currentUser() || isGuest()) openRouteFromHash(false);
+  });
 
   initChat();
   initMatches();
@@ -4927,7 +4995,7 @@ document.addEventListener('DOMContentLoaded', () => {
     updateHeaderAvatar();
     applyRoleUi();
     fetchAvatar(user).then(src => { myAvatar = src; updateHeaderAvatar(); });
-    showView('announcements');
+    openRouteFromHash(true);
   } else if (isGuest()) {
     enterAsGuest();
   } else {
