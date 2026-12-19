@@ -19,7 +19,7 @@ const $ = (id) => document.getElementById(id);
 // ---------------------------------------------------------------------------
 // Stanje
 // ---------------------------------------------------------------------------
-let currentView = 'announcements';
+let currentView = 'home';
 let authMode = 'login';
 let myAvatar = '';
 let chatTimer = null;
@@ -55,7 +55,7 @@ function enterAsGuest() {
   myAvatar = '';
   lockApp(false);
   applyRoleUi();
-  showView('announcements', { replace: true });
+  showView('home', { replace: true });
 }
 
 function currentToken() {
@@ -407,7 +407,7 @@ async function onLoggedIn(user) {
   lockApp(false);
   updateHeaderAvatar();
   applyRoleUi();
-  showView('announcements', { replace: true });
+  showView('home', { replace: true });
 }
 
 // Poruka na ekranu (alert() Chrome na telefonu zna tiho blokirati, pa se status prikazuje u stranici)
@@ -992,6 +992,7 @@ function logOut() {
 // Navigacija
 // ---------------------------------------------------------------------------
 const VIEWS = {
+  home: 'viewHome',
   announcements: 'viewAnnouncements',
   chat: 'viewChat',
   gallery: 'viewGallery',
@@ -1016,13 +1017,13 @@ function closeMenu() {
 // Pod-linkovi (hash rute) i dugme "nazad" u pregledniku
 // ---------------------------------------------------------------------------
 const ROUTE_SLUGS = {
-  announcements: 'obavijesti', chat: 'chat', gallery: 'galerija', termini: 'termini',
+  home: 'pocetna', announcements: 'obavijesti', chat: 'chat', gallery: 'galerija', termini: 'termini',
   matches: 'utakmice', matchDetail: 'utakmica', players: 'igraci', player: 'igrac',
   settings: 'postavke', attendance: 'prisustvo', standings: 'tabela'
 };
 
 function routeFor(name) {
-  let hash = '#' + (ROUTE_SLUGS[name] || 'obavijesti');
+  let hash = '#' + (ROUTE_SLUGS[name] || 'pocetna');
   if (name === 'matchDetail' && currentMatchId != null) hash += '/' + encodeURIComponent(currentMatchId);
   if (name === 'player' && currentPlayerKey) hash += '/' + encodeURIComponent(currentPlayerKey);
   return hash;
@@ -1040,7 +1041,7 @@ function parseRoute(hash) {
 // opts.fromHistory: poziv iz "nazad/naprijed"; opts.replace: zamijeni trenutni zapis umjesto novog
 function showView(name, opts) {
   opts = opts || {};
-  if (!VIEWS[name]) name = 'announcements';
+  if (!VIEWS[name]) name = 'home';
   if (isGuest() && GUEST_BLOCKED.includes(name)) return;
   const hash = routeFor(name);
   if (!opts.fromHistory) {
@@ -1053,7 +1054,7 @@ function showView(name, opts) {
 }
 
 function renderViewPanel(name) {
-  if (!VIEWS[name]) name = 'announcements';
+  if (!VIEWS[name]) name = 'home';
   if (isGuest() && GUEST_BLOCKED.includes(name)) return;
   currentView = name;
   Object.keys(VIEWS).forEach(key => {
@@ -1064,6 +1065,7 @@ function renderViewPanel(name) {
 
   if (name !== 'chat' && typeof rec !== 'undefined' && rec.active) stopRecording(false);
   if (name === 'chat') startChatRefresh(); else stopChatRefresh();
+  if (name === 'home') renderHome();
   if (name === 'announcements') renderAnnouncements();
   if (name === 'gallery') renderGallery();
   if (name === 'termini') renderTermini();
@@ -1086,7 +1088,7 @@ function backTo(fallbackView) {
 // Otvori prikaz prema trenutnom hashu (pri učitavanju ili kad se pritisne nazad/naprijed)
 function openRouteFromHash(replace) {
   const route = parseRoute(location.hash);
-  if (!route) return showView('announcements', { replace: true });
+  if (!route) return showView('home', { replace: true });
   if (route.name === 'matchDetail') {
     if (route.param == null) return showView('matches', { replace: true });
     currentMatchId = route.param; currentMatchTab = 'details';
@@ -1524,6 +1526,29 @@ function updateNotifWarning() {
       if (OneSignal.User.PushSubscription.optedIn === false) box.hidden = false;
     } catch (e) { /* ignore */ }
   });
+}
+
+async function renderHome() {
+  const box = $('homeLatest');
+  if (!box) return;
+  try {
+    const items = await fetchJson(API_BASE + '/announcements');
+    if (!Array.isArray(items) || !items.length) { box.hidden = true; return; }
+    const item = items[0];
+    const authorName = (!item.author || String(item.author).trim().toLowerCase() === 'admin') ? 'Trener' : item.author;
+    $('homeLatestMeta').textContent = `${authorName} · ${formatRelativeTime(item.ts)}`;
+    $('homeLatestText').textContent = [item.title, item.content].filter(Boolean).join('\n');
+    box.hidden = false;
+  } catch (e) {
+    box.hidden = true;
+  }
+}
+
+function initHome() {
+  document.querySelectorAll('.home-tile').forEach(btn => {
+    btn.addEventListener('click', () => showView(btn.dataset.go));
+  });
+  if ($('homeLatest')) $('homeLatest').addEventListener('click', () => showView('announcements'));
 }
 
 async function renderAnnouncements() {
@@ -4866,7 +4891,7 @@ document.addEventListener('DOMContentLoaded', () => {
       if (e.key === 'Escape' && menuList.classList.contains('show')) { closeMenu(); menuBtn.focus(); }
     });
   }
-  const nav = { announcementsBtn: 'announcements', chatBtn: 'chat', galleryBtn: 'gallery', terminiBtn: 'termini', matchesBtn: 'matches', playersBtn: 'players', settingsBtn: 'settings', attendanceBtn: 'attendance' };
+  const nav = { homeBtn: 'home', announcementsBtn: 'announcements', chatBtn: 'chat', galleryBtn: 'gallery', terminiBtn: 'termini', matchesBtn: 'matches', playersBtn: 'players', settingsBtn: 'settings', attendanceBtn: 'attendance' };
   Object.keys(nav).forEach(id => {
     const btn = $(id);
     if (btn) btn.addEventListener('click', () => showView(nav[id]));
@@ -4975,9 +5000,9 @@ document.addEventListener('DOMContentLoaded', () => {
   if (brand) {
     brand.setAttribute('role', 'button');
     brand.tabIndex = 0;
-    brand.addEventListener('click', () => { if (currentUser() || isGuest()) showView('announcements'); });
+    brand.addEventListener('click', () => { if (currentUser() || isGuest()) showView('home'); });
     brand.addEventListener('keydown', (e) => {
-      if ((e.key === 'Enter' || e.key === ' ') && (currentUser() || isGuest())) { e.preventDefault(); showView('announcements'); }
+      if ((e.key === 'Enter' || e.key === ' ') && (currentUser() || isGuest())) { e.preventDefault(); showView('home'); }
     });
   }
 
@@ -4990,6 +5015,7 @@ document.addEventListener('DOMContentLoaded', () => {
     if (currentUser() || isGuest()) openRouteFromHash(false);
   });
 
+  initHome();
   initChat();
   initMatches();
   setAuthMode('login');

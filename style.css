@@ -937,3 +937,22 @@ main,.app-header{transition:filter .35s ease}
 .tournament-body .match-item{margin-bottom:8px}
 .md-card.tournament .md-card-title{color:#fde68a;background:linear-gradient(90deg,rgba(250,204,21,0.18),transparent)}
 .md-tag.tourn{background:rgba(250,204,21,0.16);color:#fde68a}
+
+/* --- Početna stranica --- */
+.home-hero{display:flex;align-items:center;gap:14px;margin-bottom:16px}
+.home-hero h2{margin:0 0 4px;font-size:22px}
+.home-hero p{margin:0}
+.home-hero-logo{width:64px;height:64px;object-fit:contain;flex:none}
+.home-latest{display:block;width:100%;text-align:left;cursor:pointer;font:inherit;color:var(--text);padding:14px;border-radius:14px;margin-bottom:16px;border:1px solid rgba(134,239,172,0.18);background:linear-gradient(180deg,rgba(18,34,27,0.95),rgba(12,22,18,0.98));box-shadow:0 8px 18px rgba(0,0,0,0.12)}
+.home-latest[hidden]{display:none}
+.home-latest-label{display:block;font-size:12px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;color:var(--accent-3);margin-bottom:4px}
+.home-latest-meta{display:block;font-size:12px;color:var(--muted);margin-bottom:6px}
+.home-latest-text{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;white-space:pre-wrap;overflow-wrap:anywhere}
+.home-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:12px}
+.home-tile{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;min-height:104px;padding:14px 8px;cursor:pointer;font:inherit;color:var(--text);border-radius:14px;border:1px solid rgba(134,239,172,0.14);background:linear-gradient(180deg,var(--card),var(--card-2));box-shadow:0 8px 18px rgba(0,0,0,0.14);transition:transform .15s ease,border-color .2s ease,background-color .2s ease}
+.home-tile:hover{border-color:rgba(74,222,128,0.45)}
+.home-tile:active{transform:scale(.96)}
+.home-ico{font-size:30px;line-height:1}
+.home-name{font-weight:700;font-size:14px;text-align:center}
+@media (max-width:720px){.home-grid{grid-template-columns:repeat(2,1fr)}}
+body.guest .home-tile:is([data-go="chat"],[data-go="attendance"],[data-go="players"]){display:none !important}

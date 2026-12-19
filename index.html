@@ -5,7 +5,7 @@
 		<meta name="viewport" content="width=device-width,initial-scale=1" />
 		<title>ORK Rudar Banovići</title>
 		<link rel="icon" type="image/png" href="logo.png" />
-		<link rel="stylesheet" href="style.css?v=22" />
+		<link rel="stylesheet" href="style.css?v=23" />
 		<style>
 			/* Meni podijeljen u grupe s podnaslovima */
 			.menu-list{min-width:200px;max-height:calc(100vh - 84px);max-height:calc(100dvh - 84px);overflow-y:auto;-webkit-overflow-scrolling:touch}
@@ -117,6 +117,7 @@
 					<div id="menuList" class="menu-list" role="menu">
 						<div class="menu-group" role="group" aria-label="Obavijesti">
 							<div class="menu-title">Obavijesti</div>
+							<button class="menu-item" id="homeBtn">Početna</button>
 							<button class="menu-item" id="announcementsBtn">Obavijesti</button>
 							<button class="menu-item" id="galleryBtn">Galerija</button>
 							<button class="menu-item" id="chatBtn">Chat</button>
@@ -142,7 +143,32 @@
 		</header>
 
 		<main class="container">
-			<section id="viewAnnouncements" class="view-panel active">
+			<section id="viewHome" class="view-panel active">
+				<div class="home-hero">
+					<img src="rudar.png" alt="" class="home-hero-logo" />
+					<div>
+						<h2>ORK Rudar Banovići</h2>
+						<p class="muted">Sve na jednom mjestu: obavijesti, utakmice, termini i chat.</p>
+					</div>
+				</div>
+				<button type="button" class="home-latest" id="homeLatest" hidden>
+					<span class="home-latest-label">Zadnja obavijest</span>
+					<span class="home-latest-meta" id="homeLatestMeta"></span>
+					<span class="home-latest-text" id="homeLatestText"></span>
+				</button>
+				<div class="home-grid">
+					<button type="button" class="home-tile" data-go="announcements"><span class="home-ico">📢</span><span class="home-name">Obavijesti</span></button>
+					<button type="button" class="home-tile" data-go="matches"><span class="home-ico">🏆</span><span class="home-name">Utakmice</span></button>
+					<button type="button" class="home-tile" data-go="standings"><span class="home-ico">📊</span><span class="home-name">Tabela</span></button>
+					<button type="button" class="home-tile" data-go="termini"><span class="home-ico">🕒</span><span class="home-name">Termini</span></button>
+					<button type="button" class="home-tile" data-go="players"><span class="home-ico">👥</span><span class="home-name">Igrači</span></button>
+					<button type="button" class="home-tile" data-go="attendance"><span class="home-ico">✅</span><span class="home-name">Redovnost</span></button>
+					<button type="button" class="home-tile" data-go="chat"><span class="home-ico">💬</span><span class="home-name">Chat</span></button>
+					<button type="button" class="home-tile" data-go="gallery"><span class="home-ico">🖼️</span><span class="home-name">Galerija</span></button>
+				</div>
+			</section>
+
+			<section id="viewAnnouncements" class="view-panel">
 				<section id="announcementAdminBlock" class="create">
 					<h2>Nova objava</h2>
 					<form id="announcementForm">
@@ -458,6 +484,6 @@
 			</section>
 		</main>
 
-		<script src="script.js?v=31"></script>
+		<script src="script.js?v=32"></script>
 	</body>
 </html>
